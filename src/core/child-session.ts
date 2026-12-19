@@ -133,6 +133,7 @@ export function createSdkSessionFactory(options: SubagentOptions = {}): SessionF
 			model: spec.model,
 			thinkingLevel: spec.thinkingLevel ?? options.thinkingLevel,
 			tools: spec.tools,
+			excludeTools: spec.excludeTools,
 			resourceLoader: loader,
 			settingsManager,
 			sessionManager,

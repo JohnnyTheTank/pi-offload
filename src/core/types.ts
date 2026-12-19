@@ -34,6 +34,8 @@ export interface TaskSpec {
 	modelRuntime?: ModelRuntime;
 	/** Tool allowlist. Undefined: the same defaults the main agent gets from settings. */
 	tools?: string[];
+	/** Tool denylist (names or patterns), applied after `tools`, extension and MCP tools included. */
+	excludeTools?: string[];
 	/** Agent-specific system prompt. */
 	systemPrompt?: string;
 	/** `append` (default): added after the subagent prompt. `replace`: used instead of it. */

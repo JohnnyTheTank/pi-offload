@@ -84,6 +84,10 @@ describe("pi-offload extension", () => {
 			"---\ndescription: Writes documentation\ntools: read, write\n---\nYou write docs.",
 		);
 		fs.writeFileSync(
+			path.join(agentDir, "agents", "nobash.md"),
+			"---\ndescription: No shell\ndisallowed_tools: bash\n---\nYou read.",
+		);
+		fs.writeFileSync(
 			path.join(agentDir, "agents", "watch.md"),
 			"---\ndescription: Watches things\ntier: fast\n---\nYou watch.",
 		);
@@ -591,6 +595,11 @@ describe("pi-offload extension", () => {
 			"write",
 		]);
 		expect(await call("delegate", { title: "x", task: "y", agent: "nope" })).toContain('Unknown agent "nope"');
+
+		await call("delegate", { title: "No bash", task: "look around", agent: "NoBash" });
+		await done("t2");
+		expect(subTools["look around"]).toContain("read");
+		expect(subTools["look around"]).not.toContain("bash");
 	});
 
 	it("reports results in one batched message and emits events", async () => {

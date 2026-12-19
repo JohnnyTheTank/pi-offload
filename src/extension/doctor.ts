@@ -72,7 +72,11 @@ export async function doctorReport(input: DoctorInput): Promise<string> {
 	if (input.extensionPaths.length) lines.push(info(`passed on from -e: ${input.extensionPaths.join(", ")}`));
 
 	lines.push("", `Agents (${input.agents.agents.length})`);
-	for (const a of input.agents.agents) lines.push(info(`${a.name} (${a.source})${a.model ? ` · ${a.model}` : ""}`));
+	for (const a of input.agents.agents) {
+		const where = a.filePath ? ` · ${a.filePath}` : "";
+		lines.push(info(`${a.name} (${a.source})${a.model ? ` · ${a.model}` : ""}${where}`));
+	}
+	if (input.agents.dirs.all.length) lines.push(info(`searched: ${input.agents.dirs.all.join(", ")}`));
 	for (const d of input.agents.diagnostics) lines.push(warn(`${d.file}: ${d.message}`));
 
 	lines.push("", "Persistence");

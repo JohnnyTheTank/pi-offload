@@ -23,6 +23,12 @@ All notable changes to pi-offload are documented here. The format follows [Keep 
 - In print and json mode (`pi -p`), the main run waits for background tasks and answers their results before pi exits. Before, the tasks were stopped when the process ended. Config key `headlessWaitMinutes` (default 30) caps the wait; the SDK option `waitForTasks` turns it on or off.
 - `TaskManager.continueRefusal(id)`, `TaskManager.markRead(id)` and the `read` event for SDK hosts.
 - Stall reports. When a subagent's tool call has run for 5 minutes, or it has made no progress for 10 (no successful tool call that is not a repeat), the main agent is told once and the task keeps running. Time in `watch` does not count. Config keys `stallToolMinutes` and `stallIdleMinutes`, the `stalled` event and `offload:stalled`.
+- A built-in `worker` agent for clearly scoped changes: the smallest correct edit, questions about decisions the task does not settle, and a report with changed files and the checks it ran.
+- Agents from pi packages: a package lists agent files in `package.json` under `pi.subagents.agents` (or the top-level `pi-subagents.agents` other extensions read). pi-offload reads them from installed packages only, and only paths inside the package.
+- Agent files in `~/.agents/agents` and in `.agents/agents` from the git root down to the working directory.
+- `disallowed_tools` in agent files: a denylist applied after the allowlist, extension and MCP tools included.
+- A `tune-models` skill that picks a model for each tier from current rankings and the providers you have, and writes `offload.json` after you agree.
+- `/offload doctor` shows each agent's file and every location searched.
 - Results say how many tool calls failed without a later success, how full the subagent's context is and how often it was compacted, so the main agent can tell whether a task is worth continuing. `task_status` and the task browser show the context too.
 
 ### Changed
@@ -33,6 +39,9 @@ All notable changes to pi-offload are documented here. The format follows [Keep 
 - `timeoutMinutes` counts working time: the clock stops while a task waits in `watch`. At the limit the subagent is asked to wrap up instead of being aborted at once, and a run that keeps working is stopped as `interrupted`, so it can be continued.
 - When more sessions are loaded than `maxRetained`, those whose results the main agent has read are released first. Tasks with an open question or an unread result stay loaded longer.
 - A result with an open question says when the task can no longer be continued, instead of always offering `task_steer`.
+- The built-in `scout` and `reviewer` have sharper prompts with a fixed report shape: the scout ends with where to start, the reviewer reports only defects with evidence, labelled P0–P2, and a merge verdict.
+- Subagents are told to ask with `ask_question` about decisions that are not theirs instead of guessing, that a pending check has not passed, and to keep long command output out of their context.
+- Agent names are matched case-insensitively when one file overrides another, as they already were in `delegate`.
 - Agents with a tool allowlist also get `scratchpad_write` and `scratchpad_read`.
 - The main agent's rules are a system prompt section with the same text on every run, and the list of running tasks is no longer part of the prompt. The provider's prompt cache now stays valid between runs, which lowers the main agent's cost and latency.
 - Subagents get everything queued for them (a steer, scratchpad entries, the wrap-up request) with their next model call. Before, each message took one model call.
