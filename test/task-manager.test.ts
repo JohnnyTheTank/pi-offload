@@ -135,7 +135,15 @@ describe("TaskManager", () => {
 		expect(tasks.get("t1")!.status).toBe("done");
 		await finishedCount(1);
 		expect(finished[0]!.resultText).toBe("result!");
-		expect(finished[0]!.usage).toEqual({ input: 15, output: 5, cost: 0.01 });
+		expect(finished[0]!.usage).toEqual({ input: 10, output: 5, cacheRead: 5, cost: 0.01 });
+	});
+
+	it("counts cache reads apart: each call re-reads the whole cached prefix", async () => {
+		const { tasks, session } = setup();
+		tasks.start(spec("a"));
+		const s = await session("t1");
+		for (let i = 0; i < 3; i++) s.turn("", { input: 100, cacheWrite: 50, cacheRead: 10_000, output: 20 });
+		expect(tasks.get("t1")!.usage).toMatchObject({ input: 450, output: 60, cacheRead: 30_000 });
 	});
 
 	it("records a transcript", async () => {
@@ -267,6 +275,53 @@ describe("TaskManager", () => {
 		await vi.waitFor(() => expect(tasks.get("t1")!.status).toBe("failed"));
 		expect(s.aborted).toBe(1);
 		expect(tasks.get("t1")!.error).toMatch(/turn limit of 2/);
+	});
+
+	it("does not ask to wrap up after a final answer, and failed turns do not count", async () => {
+		const { tasks, session } = setup();
+		tasks.start(spec("a", { maxTurns: 2, graceTurns: 0 }));
+		const s = await session("t1");
+		s.emit({ type: "turn", text: "", failed: true, toolCalls: 0 });
+		s.emit({ type: "turn", text: "", toolCalls: 1 });
+		expect(s.steers).toEqual([]);
+		// The limit is reached by the final answer: a message now would start another turn.
+		s.emit({ type: "turn", text: "report", toolCalls: 0 });
+		expect(s.steers).toEqual([]);
+		expect(s.aborted).toBe(0);
+		s.finish("report");
+		expect(tasks.get("t1")).toMatchObject({ status: "done", resultText: "report" });
+		expect(tasks.get("t1")!.wrappedUp).toBeUndefined();
+	});
+
+	it("asks to wrap up only after a turn with tool calls and notes it on the task", async () => {
+		const { tasks, session } = setup();
+		tasks.start(spec("a", { maxTurns: 1, graceTurns: 2 }));
+		const s = await session("t1");
+		s.emit({ type: "turn", text: "", toolCalls: 2 });
+		expect(s.steers).toEqual([WRAP_UP_MESSAGE]);
+		expect(tasks.get("t1")!.wrappedUp).toBe(true);
+		s.emit({ type: "turn", text: "final", toolCalls: 0 });
+		s.finish("final");
+		expect(tasks.get("t1")).toMatchObject({ status: "done", wrappedUp: true });
+	});
+
+	it("says why a task cannot be continued and tracks whether its result was read", async () => {
+		const { tasks, session, finishedCount } = setup({ maxRetained: 0 });
+		const reads: string[] = [];
+		tasks.on("read", (t) => reads.push(t.id));
+		tasks.start(spec("a"));
+		const s = await session("t1");
+		expect(tasks.continueRefusal("t1")).toBe("it is still running");
+		tasks.markRead("t1"); // ignored while it runs
+		s.finish("x");
+		await finishedCount(1);
+		await vi.waitFor(() => expect(s.disposed).toBe(true));
+		expect(tasks.continueRefusal("t1")).toBe("its session was released and not saved");
+		expect(tasks.canContinue("t1")).toBe(false);
+		tasks.markRead("t1");
+		tasks.markRead("t1");
+		expect(reads).toEqual(["t1"]);
+		expect(tasks.get("t1")!.readAt).toBeTypeOf("number");
 	});
 
 	it("aborts a run that exceeds its timeout", async () => {

@@ -1,7 +1,7 @@
 import path from "node:path";
 import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
-import { cliCapabilityFlags, runtimeOf, temporaryExtensionPaths } from "../src/core/compat.ts";
+import { cliCapabilityFlags, cliPrintMode, runtimeOf, temporaryExtensionPaths } from "../src/core/compat.ts";
 import type { Task } from "../src/core/types.ts";
 import { createSubagentUi, DialogQueue } from "../src/extension/ui-proxy.ts";
 
@@ -76,5 +76,12 @@ describe("compat", () => {
 			noSkills: true,
 			noContextFiles: false,
 		});
+	});
+
+	it("knows when pi runs in print or json mode", () => {
+		expect(cliPrintMode(["node", "pi", "-p", "hi"])).toBe(true);
+		expect(cliPrintMode(["node", "pi", "--mode", "json", "hi"])).toBe(true);
+		expect(cliPrintMode(["node", "pi", "--mode", "rpc"])).toBe(false);
+		expect(cliPrintMode(["node", "pi"])).toBe(false);
 	});
 });

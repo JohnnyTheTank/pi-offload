@@ -67,6 +67,10 @@ describe("pi-offload extension", () => {
 	let releaseMain: () => void;
 	let mainGate: Promise<void>;
 	let mainHolding: boolean;
+	/** Presses Esc as pi's TUI does (clear the queue, abort) right after the main agent's next turn. */
+	let escAfterTurn: boolean;
+	/** Builds `offload` and `main` again, e.g. with other options. */
+	let build: (extra?: Parameters<typeof createOffload>[0]) => Promise<void>;
 	const savedAgentDir = process.env.PI_CODING_AGENT_DIR;
 
 	beforeEach(async () => {
@@ -102,6 +106,7 @@ describe("pi-offload extension", () => {
 		gate2 = new Promise<void>((r) => (release2 = r));
 		mainGate = new Promise<void>((r) => (releaseMain = r));
 		mainHolding = false;
+		escAfterTurn = false;
 
 		const faux = fauxProvider({ provider: "faux", models: [{ id: "brain" }, { id: "small" }] });
 		const brain: FauxResponseFactory = async (context, options) => {
@@ -175,42 +180,52 @@ describe("pi-offload extension", () => {
 		});
 		runtime.registerNativeProvider(faux.provider);
 
-		offload = createOffload({
-			agentDir,
-			configFiles: false,
-			config: { resultMaxChars: 2000, models: { fast: "faux/small:low" } },
-			resultBatchMs: 300,
-			subagent: { agentDir, contextFiles: false, skills: false },
-			workspace: undefined,
-		});
-		const listener = (pi: ExtensionAPI) => {
-			for (const name of Object.values(OFFLOAD_EVENTS)) {
-				pi.events.on(name, (data) => {
-					const d = data as { id?: string; task?: string | { id: string } };
-					const id = d.id ?? (typeof d.task === "string" ? d.task : d.task?.id) ?? "?";
-					events.push({ name, id });
+		build = async (extra = {}) => {
+			offload = createOffload({
+				agentDir,
+				configFiles: false,
+				config: { resultMaxChars: 2000, models: { fast: "faux/small:low" } },
+				resultBatchMs: 300,
+				subagent: { agentDir, contextFiles: false, skills: false },
+				workspace: undefined,
+				...extra,
+			});
+			const listener = (pi: ExtensionAPI) => {
+				pi.on("turn_end", () => {
+					if (!escAfterTurn) return;
+					escAfterTurn = false;
+					main.clearQueue();
+					void main.abort();
 				});
-			}
+				for (const name of Object.values(OFFLOAD_EVENTS)) {
+					pi.events.on(name, (data) => {
+						const d = data as { id?: string; task?: string | { id: string } };
+						const id = d.id ?? (typeof d.task === "string" ? d.task : d.task?.id) ?? "?";
+						events.push({ name, id });
+					});
+				}
+			};
+			const loader = new DefaultResourceLoader({
+				cwd: repo,
+				agentDir,
+				noExtensions: true,
+				noSkills: true,
+				noContextFiles: true,
+				extensionFactories: [offload.extension, listener],
+			});
+			await loader.reload();
+			({ session: main } = await createAgentSession({
+				cwd: repo,
+				agentDir,
+				modelRuntime: runtime,
+				model: faux.getModel("brain"),
+				thinkingLevel: "off",
+				resourceLoader: loader,
+				sessionManager: SessionManager.inMemory(repo),
+			}));
+			await main.bindExtensions({});
 		};
-		const loader = new DefaultResourceLoader({
-			cwd: repo,
-			agentDir,
-			noExtensions: true,
-			noSkills: true,
-			noContextFiles: true,
-			extensionFactories: [offload.extension, listener],
-		});
-		await loader.reload();
-		({ session: main } = await createAgentSession({
-			cwd: repo,
-			agentDir,
-			modelRuntime: runtime,
-			model: faux.getModel("brain"),
-			thinkingLevel: "off",
-			resourceLoader: loader,
-			sessionManager: SessionManager.inMemory(repo),
-		}));
-		await main.bindExtensions({});
+		await build();
 	});
 
 	afterEach(async () => {
@@ -311,6 +326,57 @@ describe("pi-offload extension", () => {
 		expect(results()).toHaveLength(1);
 		expect(results()[0]).toContain('Task t1 "One" done');
 		expect(offload.tasks.get("t1")).toMatchObject({ status: "done" });
+	});
+
+	it("does not hand over a result again that task_status already showed", async () => {
+		await call("delegate", { title: "One", task: "first" });
+		await done("t1");
+		// Still inside the batch window: the agent reads the result itself.
+		expect(await call("task_status", { id: "t1" })).toContain("done: first");
+		await new Promise((resolve) => setTimeout(resolve, 450));
+		await vi.waitFor(() => expect(main.isStreaming).toBe(false), WAIT);
+		expect(results()).toHaveLength(0);
+		expect(offload.tasks.get("t1")?.readAt).toBeTypeOf("number");
+	});
+
+	it("keeps results that were ready when the user stopped the main agent for its next run", async () => {
+		await call("delegate", { title: "One", task: "SLOW one" });
+		const holding = main.prompt("HOLD on");
+		await vi.waitFor(() => expect(mainHolding).toBe(true), WAIT);
+		release();
+		await done("t1");
+		await new Promise((resolve) => setTimeout(resolve, 450)); // past the batch window: ready
+		// The batch goes out at the end of the turn, and the user presses Esc right then.
+		escAfterTurn = true;
+		releaseMain();
+		await holding;
+		await vi.waitFor(() => expect(main.isStreaming).toBe(false), WAIT);
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		// The stop holds: no turn of its own for the result.
+		expect(results()).toHaveLength(0);
+		expect(main.isStreaming).toBe(false);
+		await main.prompt("what now?");
+		await vi.waitFor(() => expect(results()).toHaveLength(1), WAIT);
+		expect(results()[0]).toContain('Task t1 "One" done');
+	});
+
+	it("in print mode, ends the main run only after the tasks, with their results", async () => {
+		await offload.tasks.shutdown();
+		main.dispose();
+		await build({ waitForTasks: true });
+		const prompt = main.prompt('CALL delegate {"title":"Slow","task":"SLOW work"}');
+		await vi.waitFor(() => expect(offload.tasks.get("t1")?.status).toBe("running"), WAIT);
+		let ended = false;
+		void prompt.then(() => (ended = true));
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		expect(ended).toBe(false);
+		release();
+		await prompt;
+		expect(results()).toHaveLength(1);
+		expect(results()[0]).toContain('Task t1 "Slow" done');
+		// The main agent answered the result before the run ended.
+		expect(main.messages.at(-1)?.role).toBe("assistant");
+		expect(offload.tasks.get("t1")?.readAt).toBeTypeOf("number");
 	});
 
 	it("routes a task to the model of its tier", async () => {

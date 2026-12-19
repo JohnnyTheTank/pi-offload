@@ -213,6 +213,10 @@ export function wrapSession(
 				emit({
 					type: "turn",
 					text: textOf(msg.content),
+					toolCalls: Array.isArray(msg.content)
+						? msg.content.filter((c: { type?: string }) => c?.type === "toolCall").length
+						: 0,
+					failed: msg.stopReason === "error" || msg.stopReason === "aborted",
 					usage:
 						msg.usage && msg.provider && msg.model
 							? { provider: msg.provider, model: msg.model, usage: msg.usage }

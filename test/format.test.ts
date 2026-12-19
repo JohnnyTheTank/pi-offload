@@ -9,6 +9,7 @@ import {
 	taskDetail,
 	taskLine,
 	truncate,
+	usageLine,
 } from "../src/core/format.ts";
 import type { Task } from "../src/core/types.ts";
 
@@ -84,10 +85,20 @@ describe("format", () => {
 		expect(done).toMatch(/^\[offload\] Task t1 "Fix the build" done after 1m15s \(3 turns, 4 tool calls, \$0\.01\)\./);
 		expect(done).toContain("2 commit(s) on branch `offload/t1-fix`");
 		expect(done).toContain("git merge offload/t1-fix");
-		expect(resultMessage(task({ status: "cancelled", cancelledBy: "user" }), 100)).toContain("Cancelled by user.");
+		expect(resultMessage(task({ status: "cancelled", cancelledBy: "user" }), 100)).toContain("Cancelled by the user.");
 		expect(resultMessage(task({ status: "failed", error: "boom" }), 100)).toContain("Error: boom");
 		expect(resultMessage(task(), 100)).toContain("gave no final text");
 		expect(resultMessage(task({ resultFile: "/tmp/r.md", resultText: "x" }), 100)).toContain("Full result: /tmp/r.md");
+
+		expect(resultMessage(task({ resultText: "x", wrappedUp: true }), 100)).toContain("reached its turn limit");
+		const question = { seq: 3, text: "Tabs?", to: ["main"] };
+		expect(resultMessage(task({ resultText: "x", question }), 100)).toContain("task_steer continues the task");
+		expect(resultMessage(task({ resultText: "x", question }), 100, "its session was released and not saved")).toContain(
+			"cannot be continued (its session was released and not saved): an answer needs a new task",
+		);
+		expect(usageLine(task({ usage: { input: 1200, output: 30, cacheRead: 50_000, cost: 0 } }))).toBe(
+			"turns 3 · tools 4 · tokens 1.2k in (+50k cached) / 30 out",
+		);
 	});
 });
 

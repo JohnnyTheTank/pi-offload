@@ -40,20 +40,21 @@ A complete example with a terminal UI is [demo/sdk-host.ts](../demo/sdk-host.ts)
 
 `createOffload(options)`. All options are optional.
 
-| Option             | Default                           | Meaning                                                                             |
-| ------------------ | --------------------------------- | ----------------------------------------------------------------------------------- |
-| `config`           | —                                 | Settings from [configuration.md](configuration.md). They override the config files. |
-| `configFiles`      | `true`                            | Read `offload.json` files. `false` uses only defaults and `config`.                 |
-| `agentDir`         | `getAgentDir()`                   | pi's config directory: config file, agents, saved subagent sessions.                |
-| `model`            | see [Models](../README.md#models) | Subagent model: a `Model` object or `"provider/id[:thinking]"`.                     |
-| `thinkingLevel`    | the main agent's                  | Subagent thinking level when the model spec has none.                               |
-| `modelRuntime`     | the main session's                | Model runtime (providers and credentials) for subagents.                            |
-| `subagent`         | —                                 | How subagent sessions are built; see below.                                         |
-| `workspace`        | git worktrees                     | A `WorkspaceProvider` for `isolation: "worktree"`, or `false` to disable isolation. |
-| `delegationPrompt` | built in                          | Text appended to the main system prompt, or `false` for none.                       |
-| `commands`         | `true`                            | Register `/tasks`, `/steer`, `/cancel`, `/offload` and the shortcut.                |
-| `resultBatchMs`    | `500`                             | Results finishing within this window are delivered as one message.                  |
-| `createSession`    | SDK sessions                      | Replace how a subagent is created, e.g. with a fake in tests (`SessionFactory`).    |
+| Option             | Default                           | Meaning                                                                              |
+| ------------------ | --------------------------------- | ------------------------------------------------------------------------------------ |
+| `config`           | —                                 | Settings from [configuration.md](configuration.md). They override the config files.  |
+| `configFiles`      | `true`                            | Read `offload.json` files. `false` uses only defaults and `config`.                  |
+| `agentDir`         | `getAgentDir()`                   | pi's config directory: config file, agents, saved subagent sessions.                 |
+| `model`            | see [Models](../README.md#models) | Subagent model: a `Model` object or `"provider/id[:thinking]"`.                      |
+| `thinkingLevel`    | the main agent's                  | Subagent thinking level when the model spec has none.                                |
+| `modelRuntime`     | the main session's                | Model runtime (providers and credentials) for subagents.                             |
+| `subagent`         | —                                 | How subagent sessions are built; see below.                                          |
+| `workspace`        | git worktrees                     | A `WorkspaceProvider` for `isolation: "worktree"`, or `false` to disable isolation.  |
+| `delegationPrompt` | built in                          | Text appended to the main system prompt, or `false` for none.                        |
+| `commands`         | `true`                            | Register `/tasks`, `/steer`, `/cancel`, `/offload` and the shortcut.                 |
+| `resultBatchMs`    | `500`                             | Results finishing within this window are delivered as one message. Failures skip it. |
+| `waitForTasks`     | print and json mode               | Hold the end of the main run until the tasks are done and hand their results over.   |
+| `createSession`    | SDK sessions                      | Replace how a subagent is created, e.g. with a fake in tests (`SessionFactory`).     |
 
 `subagent` options:
 
@@ -84,6 +85,8 @@ pi's MCP extension reads `mcp.json` from `getAgentDir()`, the directory in `PI_C
 | `steer(id, message, by?)`                   | Running: inject before the next step. Queued: add to the prompt. Otherwise: continue the task.                                                                    |
 | `cancel(id, by?)`, `cancelAll(by?)`         | Abort running or queued tasks.                                                                                                                                    |
 | `canContinue(id)`                           | Whether `steer` can continue a finished task (its session is loaded or saved).                                                                                    |
+| `continueRefusal(id)`                       | Why `steer` would not continue the task (`"it is still running"`, `"its session was released and not saved"`), or `undefined`.                                    |
+| `markRead(id)`                              | Notes that the main agent has the result of the task's last run. The extension calls it when it delivers a result or `task_status` shows one.                     |
 | `idle()`                                    | Resolves when nothing is queued or running.                                                                                                                       |
 | `configure({ maxConcurrent, maxRetained })` | Change limits at runtime.                                                                                                                                         |
 | `shutdown()`                                | Lets tasks that just ended save their state (worktree commit, `finished`), then aborts the rest, disposes all sessions, releases worktrees and forgets all tasks. |
@@ -101,6 +104,7 @@ Events (`tasks.on(name, listener)`):
 | `steered`    | `task, message, by` | A message was sent to the task.                            |
 | `usage`      | `task, report`      | One subagent model call finished (provider, model, usage). |
 | `finished`   | `task`              | A run ended: `done`, `failed` or `cancelled`.              |
+| `read`       | `task`              | The main agent got the result (`markRead`).                |
 
 Other extensions get the same events through `pi.events` (names in `OFFLOAD_EVENTS`):
 

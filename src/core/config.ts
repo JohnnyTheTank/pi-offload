@@ -34,6 +34,13 @@ export const ConfigSchema = Type.Object({
 	maxTurns: Type.Optional(Type.Integer({ minimum: 0, description: "Turns per run before wrap-up; 0 = unlimited." })),
 	graceTurns: Type.Optional(Type.Integer({ minimum: 0, description: "Turns after the wrap-up request before abort." })),
 	timeoutMinutes: Type.Optional(Type.Number({ minimum: 0, description: "Wall-clock limit per run; 0 = none." })),
+	headlessWaitMinutes: Type.Optional(
+		Type.Number({
+			minimum: 0,
+			description:
+				"In print and json mode (pi -p): how long the end of the main run waits for background tasks before it cancels them; 0 = no limit.",
+		}),
+	),
 	resultMaxChars: Type.Optional(Type.Integer({ minimum: 500, description: "Result characters put into context." })),
 	reportUsage: Type.Optional(Type.Boolean({ description: "Count subagent usage in the session totals." })),
 	persistSessions: Type.Optional(Type.Boolean({ description: "Save subagent sessions so tasks survive restarts." })),
@@ -68,6 +75,7 @@ export const DEFAULT_CONFIG: OffloadConfig = {
 	maxTurns: 200,
 	graceTurns: 3,
 	timeoutMinutes: 0,
+	headlessWaitMinutes: 30,
 	resultMaxChars: 8000,
 	reportUsage: true,
 	persistSessions: true,

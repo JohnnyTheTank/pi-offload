@@ -64,7 +64,8 @@ export function taskLine(task: Readonly<Task>, now = Date.now()): string {
 
 export function usageLine(task: Readonly<Task>): string {
 	const cost = formatCost(task.usage.cost);
-	return `turns ${task.turns} · tools ${task.toolCalls} · tokens ${formatTokens(task.usage.input)} in / ${formatTokens(task.usage.output)} out${cost ? ` · ${cost}` : ""}`;
+	const cached = task.usage.cacheRead ? ` (+${formatTokens(task.usage.cacheRead)} cached)` : "";
+	return `turns ${task.turns} · tools ${task.toolCalls} · tokens ${formatTokens(task.usage.input)} in${cached} / ${formatTokens(task.usage.output)} out${cost ? ` · ${cost}` : ""}`;
 }
 
 export function taskDetail(task: Readonly<Task>, resultMax = 4000): string {
@@ -103,12 +104,20 @@ export function worktreeSummary(task: Readonly<Task>): string | undefined {
 	return `Worktree: ${wt.commits} commit(s) on branch \`${wt.branch}\` (based on ${wt.base.slice(0, 10)}). Review with \`git diff ${wt.base.slice(0, 10)}...${wt.branch}\`, merge with \`git merge ${wt.branch}\`.${where}${stat}`;
 }
 
-/** Content of the message that reports a finished run to the main agent. */
-export function resultMessage(task: Readonly<Task>, resultMax: number): string {
+/**
+ * Content of the message that reports a finished run to the main agent. `continueRefusal`: why a
+ * message would not continue the task (see `TaskManager.continueRefusal`); undefined if it would.
+ * The notes state facts only: told what to do next, models tend to poll or start the task again.
+ */
+export function resultMessage(task: Readonly<Task>, resultMax: number, continueRefusal?: string): string {
 	const head = `[offload] Task ${task.id} "${task.title}" ${task.status} after ${elapsed(task)} (${task.turns} turns, ${task.toolCalls} tool calls${task.usage.cost ? `, ${formatCost(task.usage.cost)}` : ""}).`;
 	const body: string[] = [head];
 	if (task.error) body.push(`Error: ${task.error}`);
-	if (task.status === "cancelled") body.push(`Cancelled by ${task.cancelledBy ?? "user"}.`);
+	if (task.status === "cancelled")
+		body.push(`Cancelled by ${task.cancelledBy === "agent" ? "the main agent" : "the user"}.`);
+	if (task.wrappedUp && task.status === "done") {
+		body.push("It reached its turn limit and was asked to wrap up: the report may leave work undone.");
+	}
 	const wt = worktreeSummary(task);
 	if (wt) body.push(wt);
 	if (task.resultText) body.push("", truncate(task.resultText, resultMax));
@@ -118,7 +127,9 @@ export function resultMessage(task: Readonly<Task>, resultMax: number): string {
 		body.push(
 			"",
 			`Open question from this task (#${task.question.seq}, to ${task.question.to.join(", ")}): ${task.question.text}`,
-			`An answer sent with task_steer continues the task.`,
+			continueRefusal
+				? `The task cannot be continued (${continueRefusal}): an answer needs a new task.`
+				: "An answer sent with task_steer continues the task.",
 		);
 	}
 	return body.join("\n");
