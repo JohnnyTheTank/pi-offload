@@ -129,7 +129,7 @@ export function scratchpadExtension(
 					"Returns at once. The answer arrives later as a message; if you have finished by then, you are continued with it.",
 				promptSnippet: "Ask the user or another task a question and keep working",
 				promptGuidelines: [
-					"Use `ask_question` only for a decision that is someone else's to make and that changes what you build or is hard to undo. For everything else make a reasonable assumption and state it. After asking, do not wait or poll: go on with everything that does not depend on the answer. If nothing is left, finish and name the open question in your report.",
+					"Use `ask_question` only for a decision that is someone else's to make and that changes what you build or is hard to undo. For everything else make a reasonable assumption and state it. Ask early, then do the work that does not depend on the answer: write the code and tests with the open point kept in one place, so the answer is a one-line change. When only the answer is left, call `watch` without `file` and `command`: it waits for the answer without model calls (the dispatcher may need minutes to ask the user). If no answer comes within its time, finish and name the open question in your report; the answer will continue you.",
 				],
 				parameters: Type.Object({
 					question: Type.String({ description: "The question, with what the answer decides and the options you see" }),
@@ -152,7 +152,7 @@ export function scratchpadExtension(
 							? ""
 							: " (not running right now; the dispatcher sees the question with your report)";
 						return reply(
-							`Question #${entry.seq} sent to ${asked}${state}. Do not wait: keep working on what does not depend on the answer. It arrives as a message.`,
+							`Question #${entry.seq} sent to ${asked}${state}. The answer arrives as a message; it may take minutes. Until then, do the work: write the code and tests now with the open point kept in one place (a constant, a parameter), so the answer is a one-line change, and run what you can. Reading alone is not preparing. Only when nothing else is left and you have seen the results of your last steps, wait for the answer with \`watch\` (no \`file\`, no \`command\`), alone in its step.`,
 							{ seq: entry.seq, deliveredTo },
 						);
 					} catch (err) {

@@ -12,6 +12,7 @@ import {
 	WATCH_EVERY_DEFAULT_S,
 	WATCH_TIMEOUT_DEFAULT_S,
 	WATCH_TIMEOUT_MAX_S,
+	waitForMessage,
 	watchCommand,
 	watchFile,
 	watchPattern,
@@ -60,10 +61,13 @@ export function watchExtension(options: WatchExtensionOptions = {}): ExtensionFa
 			description:
 				"Wait until something happens, without using model calls while waiting: a new line in a file that matches a pattern, " +
 				"or a command (run every few seconds) whose output matches or changes. Returns the matching lines, or earlier when a " +
-				"message for you arrives or the time is up. A second watch of the same file continues where the first one stopped.",
+				"message for you arrives or the time is up. A second watch of the same file continues where the first one stopped. " +
+				"Without `file` and `command` it waits only for a message, such as the answer to your `ask_question`.",
 			promptSnippet: "Wait for a line in a file or a command's output without model calls",
 			promptGuidelines: [
 				'To wait for something (an error in a log, a build or test run to finish, a server to come up, a file to appear) call `watch` instead of looping over `sleep`, `tail` or repeated reads. It costs nothing while it waits and returns the moment it happens. When it returns something the user should hear at once, report it with `scratchpad_write` and `to: ["main"]`, then call `watch` again: it continues after the lines you got, so nothing is missed. Never block in a long shell command; messages for you end a `watch` but not a `sleep`.',
+				"`watch` without `file` and `command` waits only for a message for you. Use it when the answer to a question you asked is the only thing left; never as a pause, and never before you have done everything that does not depend on the answer.",
+				"Call `watch` on its own, never next to other tool calls in the same step: you must see their results (a failed command, a test run) before you start to wait.",
 			],
 			parameters: Type.Object({
 				file: Type.Optional(
@@ -105,7 +109,7 @@ export function watchExtension(options: WatchExtensionOptions = {}): ExtensionFa
 			}),
 			...toolRenderers("watch"),
 			async execute(_id, params, signal, _onUpdate, ctx) {
-				if (!params.file === !params.command) throw new Error("Give either `file` or `command`.");
+				if (params.file && params.command) throw new Error("Give either `file` or `command`, not both.");
 				const active = new Set(pi.getActiveTools());
 				// An agent restricted to certain tools must not get a shell or file access through `watch`.
 				if (params.command && !active.has("bash")) {
@@ -124,6 +128,14 @@ export function watchExtension(options: WatchExtensionOptions = {}): ExtensionFa
 				if (woken) stop(woken);
 				const limits = { timeoutMs, signal, stopped, settleMs: options.settleMs };
 				try {
+					if (!params.file && !params.command) {
+						if (params.pattern) throw new Error("A `pattern` needs a `file` or a `command` to match.");
+						const outcome = await waitForMessage(limits);
+						return {
+							content: [{ type: "text" as const, text: describeWatch(outcome, "", "message") }],
+							details: { end: outcome.end, matches: 0 },
+						};
+					}
 					if (params.command) {
 						const outcome = await watchCommand(params.command, {
 							...limits,

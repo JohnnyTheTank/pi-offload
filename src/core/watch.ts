@@ -424,6 +424,30 @@ export async function watchCommand(command: string, options: WatchCommandOptions
 	};
 }
 
+/**
+ * Wait for nothing but a message: until the wait is stopped (a message for the agent arrived),
+ * aborted or the time is up. For an agent that has asked something and has nothing else to do.
+ */
+export async function waitForMessage(limits: WatchLimits): Promise<WatchOutcome> {
+	const started = Date.now();
+	const wait = waiter(limits);
+	try {
+		await wait.sleep(limits.timeoutMs);
+	} finally {
+		wait.dispose();
+	}
+	const early = wait.ended();
+	return {
+		end: early?.end ?? "timeout",
+		lines: [],
+		dropped: 0,
+		skipped: 0,
+		elapsedMs: Date.now() - started,
+		reason: early?.reason,
+		notes: [],
+	};
+}
+
 /** Build the pattern of a watch. Throws with a message for the model when it is not a valid regex. */
 export function watchPattern(source: string | undefined, ignoreCase = false): RegExp | undefined {
 	if (!source) return undefined;
@@ -440,9 +464,18 @@ const seconds = (ms: number) => `${Math.max(0, Math.round(ms / 1000))}s`;
 export function describeWatch(
 	outcome: WatchOutcome,
 	target: string,
-	kind: "file" | "command",
+	kind: "file" | "command" | "message",
 	hasPattern = true,
 ): string {
+	if (kind === "message") {
+		const waited = seconds(outcome.elapsedMs);
+		if (outcome.end === "stopped") {
+			const reason = outcome.reason ?? "a message for you arrived";
+			return `${reason[0]?.toUpperCase()}${reason.slice(1)} after ${waited} of waiting. Read it and go on.`;
+		}
+		if (outcome.end === "aborted") return `Waiting was cancelled after ${waited}.`;
+		return `No message arrived within ${waited}. If you wait for the answer to a question, finish now with everything you have and name the open question in your report: the answer will continue you later.`;
+	}
 	const out: string[] = [];
 	const total = outcome.lines.length + outcome.dropped;
 	const others = outcome.skipped ? ` (${outcome.skipped} other new line${outcome.skipped === 1 ? "" : "s"})` : "";

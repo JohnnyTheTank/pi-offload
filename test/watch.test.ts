@@ -8,6 +8,7 @@ import {
 	describeWatch,
 	WATCH_LINES_MAX,
 	type WatchOutcome,
+	waitForMessage,
 	watchCommand,
 	watchFile,
 	watchPattern,
@@ -186,12 +187,36 @@ describe.skipIf(process.platform === "win32")("watchCommand", () => {
 	});
 });
 
+describe("waitForMessage", () => {
+	it("waits until a message ends it, it is aborted or the time is up", async () => {
+		let stop!: (reason: string) => void;
+		const stopped = new Promise<string>((resolve) => (stop = resolve));
+		later(30, () => stop("a message from the dispatcher arrived"));
+		const answered = await waitForMessage({ timeoutMs: 5000, stopped });
+		expect(answered).toMatchObject({ end: "stopped", reason: "a message from the dispatcher arrived" });
+		expect(answered.elapsedMs).toBeLessThan(1000);
+		expect(describeWatch(answered, "", "message")).toBe(
+			"A message from the dispatcher arrived after 0s of waiting. Read it and go on.",
+		);
+
+		const quiet = await waitForMessage({ timeoutMs: 50 });
+		expect(quiet.end).toBe("timeout");
+		expect(describeWatch(quiet, "", "message")).toMatch(/^No message arrived within 0s\. .*name the open question/);
+
+		const abort = new AbortController();
+		later(20, () => abort.abort());
+		const cancelled = await waitForMessage({ timeoutMs: 5000, signal: abort.signal });
+		expect(describeWatch(cancelled, "", "message")).toBe("Waiting was cancelled after 0s.");
+	});
+});
+
 describe("summarizeArgs for watch", () => {
 	it("names what the task waits for", () => {
 		expect(summarizeArgs({ file: "logs/server.log", pattern: "ERROR|FATAL" }, "watch")).toBe(
 			"logs/server.log /ERROR|FATAL/",
 		);
 		expect(summarizeArgs({ command: "curl -sf  localhost:3000" }, "watch")).toBe("$ curl -sf localhost:3000");
+		expect(summarizeArgs({ timeout: 300 }, "watch")).toBe("a message");
 		expect(summarizeArgs({ file: "a".repeat(100) }, "watch")).toHaveLength(80);
 		// Other tools keep their summary.
 		expect(summarizeArgs({ path: "src", pattern: "x" }, "grep")).toBe("src");
@@ -289,13 +314,23 @@ describe("watch tool", () => {
 
 	it("checks its input and respects an agent's tool allowlist", async () => {
 		const tool = mount();
-		await expect(tool.run({})).rejects.toThrow(/either `file` or `command`/);
-		await expect(tool.run({ file: "a", command: "b" })).rejects.toThrow(/either `file` or `command`/);
+		await expect(tool.run({ file: "a", command: "b" })).rejects.toThrow(/either `file` or `command`, not both/);
+		await expect(tool.run({ pattern: "x" })).rejects.toThrow(/needs a `file` or a `command`/);
 		await expect(tool.run({ file: "app.log", pattern: "(" })).rejects.toThrow(/not a valid regular expression/);
 		const readOnly = mount(["read", "watch"]);
 		await expect(readOnly.run({ command: "ls" })).rejects.toThrow(/no shell/);
 		append("");
 		expect(await readOnly.run({ file: "app.log", timeout: 0.1 })).toContain("Nothing matched");
 		await expect(mount(["watch"]).run({ file: "app.log" })).rejects.toThrow(/may not read files/);
+	});
+
+	it("without file and command waits only for a message, also in an agent without read or bash", async () => {
+		const tool = mount(["watch"]);
+		later(30, () => tool.wake("a message from the dispatcher arrived"));
+		expect(await tool.run({ timeout: 60 })).toBe(
+			"A message from the dispatcher arrived after 0s of waiting. Read it and go on.",
+		);
+		tool.fire("turn_end");
+		expect(await tool.run({ timeout: 0.05 })).toMatch(/^No message arrived/);
 	});
 });

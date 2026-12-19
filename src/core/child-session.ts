@@ -317,7 +317,7 @@ export function summarizeArgs(args: unknown, tool?: string): string {
 	const a = args as Record<string, unknown>;
 	if (tool === "watch") {
 		// What it waits for: "logs/server.log /ERROR/" or "$ curl -sf …/health".
-		const target = typeof a.file === "string" ? a.file : typeof a.command === "string" ? `$ ${a.command}` : "";
+		const target = typeof a.file === "string" ? a.file : typeof a.command === "string" ? `$ ${a.command}` : "a message";
 		const pattern = typeof a.pattern === "string" && a.pattern ? ` /${a.pattern}/` : "";
 		const line = `${target}${pattern}`.replace(/\s+/g, " ").trim();
 		return line.length > 80 ? `${line.slice(0, 79)}…` : line;

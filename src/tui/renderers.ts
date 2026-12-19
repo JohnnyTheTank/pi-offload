@@ -105,7 +105,12 @@ export function toolRenderers(
 					return new Text(title(theme, "delegate", `${agent}${oneLine(String(args.title ?? ""), 60)}`) + iso, 0, 0);
 				}
 				case "watch": {
-					const target = typeof args.command === "string" ? `$ ${args.command}` : String(args.file ?? "");
+					const target =
+						typeof args.command === "string"
+							? `$ ${args.command}`
+							: typeof args.file === "string"
+								? args.file
+								: "a message";
 					const pattern = typeof args.pattern === "string" && args.pattern ? ` /${args.pattern}/` : "";
 					return new Text(title(theme, "watch", `${oneLine(target, 60)}${pattern}`), 0, 0);
 				}

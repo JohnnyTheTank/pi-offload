@@ -33,7 +33,8 @@ A subagent that needs a decision from someone else asks with `ask_question({ que
 - Without `to`, the question goes to the main agent. It answers from the conversation if it can; otherwise it asks you and passes your answer on with `task_steer`. You can also answer directly with `/steer t1 <answer>` or <kbd>s</kbd> in the task browser.
 - With `to: ["t2"]` the question goes to another task, which answers on the scratchpad with `to: ["t1"]`.
 - The task shows its open question in `/tasks` and `task_status` (`asks: …`). Any message to the task counts as the answer.
-- If the task finishes first, its result names the open question. The answer then continues the task with its full context. An answer that arrives on the scratchpad continues it by itself, once per question.
+- After asking, the task does everything that does not depend on the answer. When only the answer is left, it waits for it with [`watch`](watching.md#waiting-for-an-answer): no model calls, and the answer reaches it in the same run, with everything it has read and written still in context.
+- If the task finishes first (nothing to wait for, or no answer within `watch`'s time), its result names the open question. The answer then continues the task with its full context. An answer that arrives on the scratchpad continues it by itself, once per question.
 - Subagents are told to ask only for decisions that are someone else's to make, and to state an assumption for everything else.
 
 ## Reports to the main agent

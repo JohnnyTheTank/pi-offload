@@ -366,10 +366,17 @@ function WaitingLine({ target }: { target: string }) {
 					<span className="absolute inline-flex size-full animate-ping rounded-full bg-sky-500 opacity-60" />
 					<span className="relative inline-flex size-2 rounded-full bg-sky-500" />
 				</span>
-				Waiting for <span className="truncate font-mono font-normal">{target}</span>
+				Waiting for{" "}
+				{target === "a message" ? (
+					<span className="font-normal">a message (the answer to its question)</span>
+				) : (
+					<span className="truncate font-mono font-normal">{target}</span>
+				)}
 			</div>
 			<div className="text-muted-foreground mt-1 ps-4">
-				No model calls while it waits. A match, a steer or a note addressed to it ends the wait.
+				{target === "a message"
+					? "No model calls while it waits. Your answer, a steer or a note addressed to it ends the wait."
+					: "No model calls while it waits. A match, a steer or a note addressed to it ends the wait."}
 			</div>
 		</li>
 	);

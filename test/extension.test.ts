@@ -114,6 +114,9 @@ describe("pi-offload extension", () => {
 				if (firstUser.includes("WRITE") && results.length === 0) {
 					return fauxAssistantMessage([fauxToolCall("write", { path: "b.txt", content: "b\n" })]);
 				}
+				if (firstUser.includes("ASKWAIT") && results.length === 1) {
+					return fauxAssistantMessage([fauxToolCall("watch", { timeout: 60 })]);
+				}
 				if (firstUser.includes("ASK") && results.length === 0) {
 					return fauxAssistantMessage([
 						fauxToolCall("ask_question", {
@@ -133,7 +136,11 @@ describe("pi-offload extension", () => {
 						fauxToolCall("scratchpad_write", { text: "ERROR seen in the log", to: ["main"] }),
 					]);
 				}
-				if (/SLOW|WATCH|ASK/.test(firstUser) && results.length === (/WATCH|ASK/.test(firstUser) ? 1 : 0)) {
+				if (
+					!firstUser.includes("ASKWAIT") &&
+					/SLOW|WATCH|ASK/.test(firstUser) &&
+					results.length === (/WATCH|ASK/.test(firstUser) ? 1 : 0)
+				) {
 					await new Promise<void>((resolve, reject) => {
 						(firstUser.includes("SLOW2") ? gate2 : gate).then(resolve);
 						options?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
@@ -346,6 +353,31 @@ describe("pi-offload extension", () => {
 		await done("t1");
 		await vi.waitFor(() => expect(results()).toHaveLength(1), WAIT);
 		expect(results()[0]).not.toContain("Open question");
+	});
+
+	it("a task that has only the answer left waits for it in watch, without finishing", async () => {
+		const task = () => offload.tasks.get("t1")!;
+		await call("delegate", { title: "Format", task: "ASKWAIT and format" });
+		await vi.waitFor(() => expect(task().toolCalls).toBe(2), WAIT);
+		await vi.waitFor(() => expect(reports()).toHaveLength(1), WAIT);
+		await vi.waitFor(() => expect(main.isStreaming).toBe(false), WAIT);
+		// It waits: no model calls, still running, the question open.
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		expect(task()).toMatchObject({ status: "running", turns: 2, question: { text: "Tabs or spaces?" } });
+		expect(await call("task_steer", { id: "t1", message: "tabs" })).toContain("sent to the running subagent");
+		await done("t1");
+		// The answer ended the wait inside the same run: no continuation was needed.
+		expect(task()).toMatchObject({ runs: 1, turns: 3, question: undefined });
+		const waited = offload.tasks
+			.transcript("t1")
+			.filter((e) => e.kind === "tool_result")
+			.at(-1);
+		expect(waited).toMatchObject({
+			name: "watch",
+			text: expect.stringMatching(/^A message from the dispatcher arrived/),
+		});
+		await vi.waitFor(() => expect(results()).toHaveLength(1), WAIT);
+		expect(results()[0]).toContain("done: tabs");
 	});
 
 	it("reports a question that is still open at the end, and an answer continues the task", async () => {

@@ -37,6 +37,18 @@ The wait ends when:
 - **A message for the task arrives:** a steer from you or the main agent, or a scratchpad entry addressed to the task or written by you or the main agent. The task reads it and then watches again. Notes that other tasks write for everyone do not end the wait; the task gets them when the watch returns.
 - **The time is up,** or the task is cancelled.
 
+## Waiting for an answer
+
+Without `file` and `command`, `watch` waits for nothing but a message. A subagent that asked something with [`ask_question`](scratchpad.md#questions) and has done everything that does not depend on the answer calls it to wait for the answer:
+
+```
+ t2 ──ask_question──► prepares what it can ──watch()──► waits, no model calls
+                                                          │
+ you answer ──► main agent ──task_steer──► t2 ────────────┘ the wait ends, t2 finishes with the answer
+```
+
+This is cheaper than finishing and being continued later: the task keeps its context, and the answer costs one model call instead of a new run. If no answer comes within the timeout (default 600 seconds), the task finishes and names the open question in its result; your answer then continues it. Subagents are told to use this wait only for an answer, and only once nothing else is left.
+
 ## Nothing is missed
 
 A second `watch` of the same file continues behind the last line the first one read. Lines written while the subagent was reporting a finding are therefore in the next result, and no line comes twice. The position is kept per task and file for as long as the task's session lives.
