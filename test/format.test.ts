@@ -90,7 +90,7 @@ describe("format", () => {
 		expect(resultMessage(task(), 100)).toContain("gave no final text");
 		expect(resultMessage(task({ resultFile: "/tmp/r.md", resultText: "x" }), 100)).toContain("Full result: /tmp/r.md");
 
-		expect(resultMessage(task({ resultText: "x", wrappedUp: true }), 100)).toContain("reached its turn limit");
+		expect(resultMessage(task({ resultText: "x", wrappedUp: "turns" }), 100)).toContain("reached its turn limit");
 		const question = { seq: 3, text: "Tabs?", to: ["main"] };
 		expect(resultMessage(task({ resultText: "x", question }), 100)).toContain("task_steer continues the task");
 		expect(resultMessage(task({ resultText: "x", question }), 100, "its session was released and not saved")).toContain(

@@ -379,6 +379,20 @@ describe("pi-offload extension", () => {
 		expect(offload.tasks.get("t1")?.readAt).toBeTypeOf("number");
 	});
 
+	it("tells the main agent about a task that seems stuck, which keeps running", async () => {
+		await call("delegate", { title: "Slow", task: "SLOW work" });
+		await vi.waitFor(() => expect(offload.tasks.get("t1")?.status).toBe("running"), WAIT);
+		offload.tasks.emit("stalled", offload.tasks.get("t1")!, "no progress for 10 min");
+		const notes = () =>
+			main.messages
+				.filter((m) => (m as { customType?: string }).customType === "offload-note")
+				.map((m) => textOf((m as { content: unknown }).content));
+		await vi.waitFor(() => expect(notes().join()).toContain('t1 "Slow": no progress for 10 min'), WAIT);
+		await vi.waitFor(() => expect(main.getLastAssistantText()).toBe("ok"), WAIT);
+		expect(offload.tasks.get("t1")?.status).toBe("running");
+		expect(events.some((e) => e.name === "offload:stalled" && e.id === "t1")).toBe(true);
+	});
+
 	it("routes a task to the model of its tier", async () => {
 		const model = (id: string) => offload.tasks.get(id)?.modelLabel;
 		expect(await call("delegate", { title: "Watch", task: "x", tier: "fast" })).toContain(

@@ -105,6 +105,7 @@ Events (`tasks.on(name, listener)`):
 | `usage`      | `task, report`      | One subagent model call finished (provider, model, usage). |
 | `finished`   | `task`              | A run ended: `done`, `failed` or `cancelled`.              |
 | `read`       | `task`              | The main agent got the result (`markRead`).                |
+| `stalled`    | `task, reason`      | A running task seems stuck (long tool call, no progress).  |
 
 Other extensions get the same events through `pi.events` (names in `OFFLOAD_EVENTS`):
 
@@ -112,6 +113,7 @@ Other extensions get the same events through `pi.events` (names in `OFFLOAD_EVEN
 | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
 | `offload:created`, `offload:started`, `offload:updated`, `offload:finished` | a plain-object snapshot of the task                                             |
 | `offload:steered`                                                           | `{ task, message, by }`                                                         |
+| `offload:stalled`                                                           | `{ task, reason }`                                                              |
 | `offload:usage`                                                             | `{ task: id, provider, model, usage }`                                          |
 | `offload:note`                                                              | `{ entry, deliveredTo }` (a scratchpad entry and the running tasks that got it) |
 

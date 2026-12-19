@@ -5,6 +5,7 @@
  * extensions, the CLI's built-in extensions (MCP, codemode, tool search), skills and context files.
  * Only pi-offload itself is left out, so subagents cannot delegate again.
  */
+import { createHash } from "node:crypto";
 import {
 	type AgentSession,
 	type AgentSessionEvent,
@@ -187,6 +188,8 @@ export function wrapSession(
 	// with its next model call. pi's default hands over one message per call. Set on the agent, not
 	// with setSteeringMode(), which would save it to the user's settings.
 	session.agent.steeringMode = "all";
+	/** Tool call id → key of tool and arguments. */
+	const callKeys = new Map<string, string>();
 
 	const unsubscribe = session.subscribe((event) => {
 		onSessionEvent?.(taskId, event);
@@ -195,16 +198,21 @@ export function wrapSession(
 				lastError = undefined;
 				endLaunch();
 				break;
-			case "tool_execution_start":
-				emit({ type: "tool_start", name: event.toolName, summary: summarizeArgs(event.args, event.toolName) });
+			case "tool_execution_start": {
+				const key = callKey(event.toolName, event.args);
+				callKeys.set(event.toolCallId, key);
+				emit({ type: "tool_start", name: event.toolName, summary: summarizeArgs(event.args, event.toolName), key });
 				break;
+			}
 			case "tool_execution_end":
 				emit({
 					type: "tool_end",
 					name: event.toolName,
+					key: callKeys.get(event.toolCallId),
 					isError: event.isError,
 					text: textOf((event.result as { content?: unknown } | undefined)?.content).slice(0, 4000),
 				});
+				callKeys.delete(event.toolCallId);
 				break;
 			case "message_end": {
 				const msg = event.message as AssistantLike;
@@ -217,6 +225,7 @@ export function wrapSession(
 						? msg.content.filter((c: { type?: string }) => c?.type === "toolCall").length
 						: 0,
 					failed: msg.stopReason === "error" || msg.stopReason === "aborted",
+					contextPercent: contextPercent(session),
 					usage:
 						msg.usage && msg.provider && msg.model
 							? { provider: msg.provider, model: msg.model, usage: msg.usage }
@@ -224,6 +233,9 @@ export function wrapSession(
 				});
 				break;
 			}
+			case "compaction_end":
+				if (event.result && !event.aborted) emit({ type: "compacted" });
+				break;
 			case "auto_retry_start":
 				emit({ type: "retry", text: `retry ${event.attempt}/${event.maxAttempts}: ${event.errorMessage}` });
 				break;
@@ -302,6 +314,26 @@ export function wrapSession(
 			session.dispose();
 		},
 	};
+}
+
+/** Identifies a tool call by tool and arguments: equal keys are repeats of the same call. */
+export function callKey(tool: string, args: unknown): string {
+	let json: string;
+	try {
+		json = JSON.stringify(args) ?? "";
+	} catch {
+		json = String(args);
+	}
+	return createHash("sha1").update(tool).update("\0").update(json).digest("hex").slice(0, 16);
+}
+
+function contextPercent(session: AgentSession): number | undefined {
+	try {
+		const percent = session.getContextUsage()?.percent;
+		return typeof percent === "number" ? Math.round(percent) : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 /** Text of a message content (string or content blocks). */

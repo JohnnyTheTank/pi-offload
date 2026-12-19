@@ -120,8 +120,14 @@ export interface Task {
 	notesSeen?: number;
 	/** A question the task asked (`ask_question`) that nobody has answered yet. */
 	question?: TaskQuestion;
-	/** The last run was asked to wrap up at its turn limit. */
-	wrappedUp?: boolean;
+	/** The last run was asked to wrap up at its turn limit or its time limit. */
+	wrappedUp?: "turns" | "time";
+	/** Tool calls of the last run that failed and did not succeed later with the same arguments. */
+	toolErrors?: number;
+	/** How full the subagent's context window was after its last model call, in percent. */
+	contextPercent?: number;
+	/** Times the subagent's context was compacted, over all runs. */
+	compactions?: number;
 	/** When the main agent got the result of the last run (as a message or from `task_status`). */
 	readAt?: number;
 }
@@ -156,9 +162,20 @@ export type SubagentEvent =
 	 * One assistant message. `toolCalls`: tool calls it made (0: a final answer). `failed`: the
 	 * message ended with an error or was aborted; it does not count against the turn limit.
 	 */
-	| { type: "turn"; text: string; usage?: UsageReport; toolCalls?: number; failed?: boolean }
-	| { type: "tool_start"; name: string; summary: string }
-	| { type: "tool_end"; name: string; isError: boolean; text: string }
+	| {
+			type: "turn";
+			text: string;
+			usage?: UsageReport;
+			toolCalls?: number;
+			failed?: boolean;
+			/** Context window use after this call, in percent. */
+			contextPercent?: number;
+	  }
+	/** `key`: identifies the call by tool and arguments, so repeats and retries can be told apart. */
+	| { type: "tool_start"; name: string; summary: string; key?: string }
+	| { type: "tool_end"; name: string; isError: boolean; text: string; key?: string }
+	/** The session's context was compacted. */
+	| { type: "compacted" }
 	| { type: "retry"; text: string }
 	| { type: "error"; text: string }
 	| { type: "settled"; aborted: boolean; text?: string; error?: string };

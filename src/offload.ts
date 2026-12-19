@@ -113,6 +113,7 @@ export const OFFLOAD_EVENTS = {
 	finished: "offload:finished",
 	usage: "offload:usage",
 	note: "offload:note",
+	stalled: "offload:stalled",
 } as const;
 
 const SUBAGENT_MODEL_FLAG = "subagent-model";
@@ -189,6 +190,8 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 		workspace,
 		maxConcurrent: loaded.config.maxConcurrent,
 		maxRetained: loaded.config.maxRetained,
+		stallToolMs: loaded.config.stallToolMinutes * 60_000,
+		stallIdleMs: loaded.config.stallIdleMinutes * 60_000,
 		loadTranscript: (task) => (task.sessionFile ? loadTranscript(task.sessionFile) : []),
 	});
 
@@ -407,6 +410,8 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 
 		// Results and reports for the main agent are collected and handed over together.
 		let pending: Task[] = [];
+		/** Running tasks that seem stuck, for the main agent. */
+		let stalls: string[] = [];
 		let reports = false;
 		let mainBusy = false;
 		let batchTimer: NodeJS.Timeout | undefined;
@@ -416,7 +421,9 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 			max = Math.max(1000, Math.floor(config().resultMaxChars / batch.length)),
 		) => {
 			const content = batch
-				.map((t) => resultMessage(t, max, t.question ? tasks.continueRefusal(t.id) : undefined))
+				.map((t) =>
+					resultMessage(t, max, t.question || t.status === "interrupted" ? tasks.continueRefusal(t.id) : undefined),
+				)
 				.join("\n\n---\n\n");
 			const details: ResultDetails = { tasks: batch.map((t) => ({ id: t.id, title: t.title, status: t.status })) };
 			for (const t of batch) tasks.markRead(t.id);
@@ -453,6 +460,17 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 				},
 				seen: unread.at(-1)!.seq,
 			};
+		};
+		const flushStalls = () => {
+			if (!stalls.length) return;
+			const lines = stalls;
+			stalls = [];
+			const content = [
+				"[offload] Running background tasks that may be stuck. They keep running:",
+				...lines.map((line) => `- ${line}`),
+				"task_status with `log` shows what a task did last; task_steer redirects it, task_cancel stops it.",
+			].join("\n");
+			wakeMain({ customType: NOTE_MESSAGE, content, display: true });
 		};
 		/** A task wrote to the main agent: wake it with everything it has not read. */
 		const flushReports = () => {
@@ -498,6 +516,7 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 			const again = lost;
 			lost = [];
 			for (const message of again) wakeMain(message);
+			flushStalls();
 			flushReports();
 			flushResults();
 		};
@@ -641,6 +660,11 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 			pending.push(task);
 			scheduleFlush(task.status === "failed");
 		};
+		const onStalled = (task: Task, reason: string) => {
+			emit(OFFLOAD_EVENTS.stalled, { task: snapshot(task), reason });
+			stalls.push(`${task.id} "${task.title}": ${reason}`);
+			scheduleFlush();
+		};
 		// task_status showed a result that is still waiting for the batch: it is not sent again.
 		const onRead = (task: Task) => {
 			pending = pending.filter((t) => t !== task);
@@ -708,6 +732,7 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 		tasks.on("steered", onSteered);
 		tasks.on("usage", onUsage);
 		tasks.on("read", onRead);
+		tasks.on("stalled", onStalled);
 
 		// --- session lifecycle ---------------------------------------------------------
 
@@ -720,7 +745,12 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 				options,
 			);
 			agents = discoverAgents({ agentDir, cwd: ctx.cwd, projectTrusted: trusted });
-			tasks.configure({ maxConcurrent: config().maxConcurrent, maxRetained: config().maxRetained });
+			tasks.configure({
+				maxConcurrent: config().maxConcurrent,
+				maxRetained: config().maxRetained,
+				stallToolMs: config().stallToolMinutes * 60_000,
+				stallIdleMs: config().stallIdleMinutes * 60_000,
+			});
 			parentUi = ctx.hasUI ? ctx.ui : undefined;
 			sessionDir = config().persistSessions ? sessionDirFor(agentDir, ctx.sessionManager.getSessionId()) : undefined;
 
@@ -835,6 +865,8 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 			tasks.off("steered", onSteered);
 			tasks.off("usage", onUsage);
 			tasks.off("read", onRead);
+			tasks.off("stalled", onStalled);
+			stalls = [];
 			pad.off("entry", onNote);
 			pad.clear();
 		});

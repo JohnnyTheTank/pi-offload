@@ -33,7 +33,26 @@ export const ConfigSchema = Type.Object({
 	maxRetained: Type.Optional(Type.Integer({ minimum: 0, description: "Finished sessions kept loaded." })),
 	maxTurns: Type.Optional(Type.Integer({ minimum: 0, description: "Turns per run before wrap-up; 0 = unlimited." })),
 	graceTurns: Type.Optional(Type.Integer({ minimum: 0, description: "Turns after the wrap-up request before abort." })),
-	timeoutMinutes: Type.Optional(Type.Number({ minimum: 0, description: "Wall-clock limit per run; 0 = none." })),
+	timeoutMinutes: Type.Optional(
+		Type.Number({
+			minimum: 0,
+			description:
+				"Working time per run before the subagent is asked to wrap up; time in watch does not count; 0 = none.",
+		}),
+	),
+	stallToolMinutes: Type.Optional(
+		Type.Number({
+			minimum: 0,
+			description: "Tell the main agent when a subagent's tool call (other than watch) runs this long; 0 = off.",
+		}),
+	),
+	stallIdleMinutes: Type.Optional(
+		Type.Number({
+			minimum: 0,
+			description:
+				"Tell the main agent when a subagent makes no progress (no new successful tool call) for this long; time in watch does not count; 0 = off.",
+		}),
+	),
 	headlessWaitMinutes: Type.Optional(
 		Type.Number({
 			minimum: 0,
@@ -75,6 +94,8 @@ export const DEFAULT_CONFIG: OffloadConfig = {
 	maxTurns: 200,
 	graceTurns: 3,
 	timeoutMinutes: 0,
+	stallToolMinutes: 5,
+	stallIdleMinutes: 10,
 	headlessWaitMinutes: 30,
 	resultMaxChars: 8000,
 	reportUsage: true,

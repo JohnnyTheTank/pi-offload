@@ -65,7 +65,16 @@ export function taskLine(task: Readonly<Task>, now = Date.now()): string {
 export function usageLine(task: Readonly<Task>): string {
 	const cost = formatCost(task.usage.cost);
 	const cached = task.usage.cacheRead ? ` (+${formatTokens(task.usage.cacheRead)} cached)` : "";
-	return `turns ${task.turns} · tools ${task.toolCalls} · tokens ${formatTokens(task.usage.input)} in${cached} / ${formatTokens(task.usage.output)} out${cost ? ` · ${cost}` : ""}`;
+	const context = contextNote(task);
+	return `turns ${task.turns} · tools ${task.toolCalls} · tokens ${formatTokens(task.usage.input)} in${cached} / ${formatTokens(task.usage.output)} out${cost ? ` · ${cost}` : ""}${context ? ` · ${context}` : ""}`;
+}
+
+/** "context 84%, compacted 2×": how much room the subagent has left for a continuation. */
+export function contextNote(task: Readonly<Task>): string {
+	const parts: string[] = [];
+	if (task.contextPercent !== undefined) parts.push(`context ${task.contextPercent}%`);
+	if (task.compactions) parts.push(`compacted ${task.compactions}×`);
+	return parts.join(", ");
 }
 
 export function taskDetail(task: Readonly<Task>, resultMax = 4000): string {
@@ -110,13 +119,27 @@ export function worktreeSummary(task: Readonly<Task>): string | undefined {
  * The notes state facts only: told what to do next, models tend to poll or start the task again.
  */
 export function resultMessage(task: Readonly<Task>, resultMax: number, continueRefusal?: string): string {
-	const head = `[offload] Task ${task.id} "${task.title}" ${task.status} after ${elapsed(task)} (${task.turns} turns, ${task.toolCalls} tool calls${task.usage.cost ? `, ${formatCost(task.usage.cost)}` : ""}).`;
+	const facts = [`${task.turns} turns`, `${task.toolCalls} tool calls`];
+	if (task.toolErrors) facts.push(`${task.toolErrors} failed without a later success`);
+	if (task.usage.cost) facts.push(formatCost(task.usage.cost));
+	const context = contextNote(task);
+	if (context) facts.push(context);
+	const head = `[offload] Task ${task.id} "${task.title}" ${task.status} after ${elapsed(task)} (${facts.join(", ")}).`;
 	const body: string[] = [head];
 	if (task.error) body.push(`Error: ${task.error}`);
 	if (task.status === "cancelled")
 		body.push(`Cancelled by ${task.cancelledBy === "agent" ? "the main agent" : "the user"}.`);
 	if (task.wrappedUp && task.status === "done") {
-		body.push("It reached its turn limit and was asked to wrap up: the report may leave work undone.");
+		body.push(
+			`It reached its ${task.wrappedUp === "time" ? "time" : "turn"} limit and was asked to wrap up: the report may leave work undone.`,
+		);
+	}
+	if (task.status === "interrupted" && !task.question) {
+		body.push(
+			continueRefusal
+				? `It cannot be continued (${continueRefusal}).`
+				: "task_steer continues it with its full context.",
+		);
 	}
 	const wt = worktreeSummary(task);
 	if (wt) body.push(wt);
