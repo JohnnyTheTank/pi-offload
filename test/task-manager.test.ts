@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { TaskError, TaskManager, toRecord, WRAP_UP_MESSAGE } from "../src/core/task-manager.ts";
+import { TaskError, TaskManager, TIME_UP_MESSAGE, toRecord, WRAP_UP_MESSAGE } from "../src/core/task-manager.ts";
 import type {
 	SubagentEvent,
 	SubagentHandle,
@@ -299,10 +299,10 @@ describe("TaskManager", () => {
 		const s = await session("t1");
 		s.emit({ type: "turn", text: "", toolCalls: 2 });
 		expect(s.steers).toEqual([WRAP_UP_MESSAGE]);
-		expect(tasks.get("t1")!.wrappedUp).toBe(true);
+		expect(tasks.get("t1")!.wrappedUp).toBe("turns");
 		s.emit({ type: "turn", text: "final", toolCalls: 0 });
 		s.finish("final");
-		expect(tasks.get("t1")).toMatchObject({ status: "done", wrappedUp: true });
+		expect(tasks.get("t1")).toMatchObject({ status: "done", wrappedUp: "turns" });
 	});
 
 	it("says why a task cannot be continued and tracks whether its result was read", async () => {
@@ -324,18 +324,134 @@ describe("TaskManager", () => {
 		expect(tasks.get("t1")!.readAt).toBeTypeOf("number");
 	});
 
-	it("aborts a run that exceeds its timeout", async () => {
+	it("asks to wrap up at the time limit, then stops the run so it can be continued", async () => {
+		vi.useFakeTimers();
+		try {
+			const { tasks, sessions } = setup({ sessionFile: () => "/s.jsonl" });
+			tasks.start(spec("a", { timeoutMs: 60_000 }));
+			await vi.waitFor(() => expect(sessions.get("t1")?.prompts.length).toBe(1));
+			const s = sessions.get("t1")!;
+			vi.advanceTimersByTime(60_001);
+			expect(s.steers).toEqual([TIME_UP_MESSAGE]);
+			expect(tasks.get("t1")).toMatchObject({ status: "running", wrappedUp: "time" });
+			// It does not stop: the grace time ends the run.
+			vi.advanceTimersByTime(2 * 60_000);
+			await vi.waitFor(() => expect(tasks.get("t1")!.status).toBe("interrupted"));
+			expect(tasks.get("t1")!.error).toMatch(/time limit of 1 min/);
+			expect(tasks.canContinue("t1")).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("finishes normally when the subagent wraps up at the time limit", async () => {
 		vi.useFakeTimers();
 		try {
 			const { tasks, sessions } = setup();
 			tasks.start(spec("a", { timeoutMs: 60_000 }));
 			await vi.waitFor(() => expect(sessions.get("t1")?.prompts.length).toBe(1));
+			const s = sessions.get("t1")!;
 			vi.advanceTimersByTime(60_001);
-			await vi.waitFor(() => expect(tasks.get("t1")!.status).toBe("failed"));
-			expect(tasks.get("t1")!.error).toMatch(/timed out/);
+			s.emit({ type: "turn", text: "", toolCalls: 1 }); // started before it saw the request
+			s.emit({ type: "turn", text: "report", toolCalls: 0 });
+			s.finish("report");
+			expect(tasks.get("t1")).toMatchObject({ status: "done", wrappedUp: "time", resultText: "report" });
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+
+	it("stops the time limit's clock while the task waits in watch", async () => {
+		vi.useFakeTimers();
+		try {
+			const { tasks, sessions } = setup();
+			tasks.start(spec("a", { timeoutMs: 60_000 }));
+			await vi.waitFor(() => expect(sessions.get("t1")?.prompts.length).toBe(1));
+			const s = sessions.get("t1")!;
+			vi.advanceTimersByTime(40_000);
+			s.emit({ type: "tool_start", name: "watch", summary: "app.log /ERROR/", key: "w" });
+			vi.advanceTimersByTime(10 * 60_000);
+			expect(s.steers).toEqual([]);
+			s.emit({ type: "tool_end", name: "watch", isError: false, text: "matched", key: "w" });
+			vi.advanceTimersByTime(19_000);
+			expect(s.steers).toEqual([]);
+			vi.advanceTimersByTime(2_000);
+			expect(s.steers).toEqual([TIME_UP_MESSAGE]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("reports a long tool call and a stretch without progress once each, not time in watch", async () => {
+		vi.useFakeTimers();
+		try {
+			const { tasks, sessions } = setup();
+			const stalls: string[] = [];
+			tasks.on("stalled", (t, reason) => stalls.push(`${t.id}: ${reason}`));
+			tasks.start(spec("a"));
+			await vi.waitFor(() => expect(sessions.get("t1")?.prompts.length).toBe(1));
+			const s = sessions.get("t1")!;
+			const call = (key: string, isError = false) => {
+				s.emit({ type: "tool_start", name: "read", summary: key, key });
+				s.emit({ type: "tool_end", name: "read", isError, text: "", key });
+			};
+			call("a");
+			// The same read again and again is no progress.
+			for (let i = 0; i < 12; i++) {
+				vi.advanceTimersByTime(60_000);
+				call("a");
+			}
+			expect(stalls).toEqual([expect.stringMatching(/^t1: no progress for 1\d min/)]);
+			call("b"); // progress again
+			s.emit({ type: "tool_start", name: "bash", summary: "npm run build", key: "c" });
+			vi.advanceTimersByTime(6 * 60_000);
+			expect(stalls[1]).toMatch(/^t1: a tool call \(bash npm run build\) has been running for \d min/);
+			s.emit({ type: "tool_end", name: "bash", isError: false, text: "", key: "c" });
+			s.emit({ type: "tool_start", name: "watch", summary: "log", key: "w" });
+			vi.advanceTimersByTime(60 * 60_000);
+			expect(stalls).toHaveLength(2);
+			expect(tasks.transcript("t1").some((e) => e.kind === "info" && e.text.startsWith("stalled?"))).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("counts tool calls that failed and never succeeded with the same arguments", async () => {
+		const { tasks, session } = setup();
+		tasks.start(spec("a"));
+		const s = await session("t1");
+		const call = (key: string, isError: boolean) => {
+			s.emit({ type: "tool_start", name: "bash", summary: key, key });
+			s.emit({ type: "tool_end", name: "bash", isError, text: "", key });
+		};
+		call("test", true);
+		call("test", false); // fixed
+		call("lint", true);
+		call("deploy", true);
+		s.emit({ type: "compacted" });
+		s.emit({ type: "turn", text: "", contextPercent: 84 });
+		s.finish("done");
+		expect(tasks.get("t1")).toMatchObject({ toolErrors: 2, contextPercent: 84, compactions: 1 });
+	});
+
+	it("releases sessions whose results were read before unread ones and ones with open questions", async () => {
+		const { tasks, sessions, session, finishedCount } = setup({ maxRetained: 2 });
+		tasks.start(spec("a"));
+		tasks.start(spec("b"));
+		tasks.start(spec("c"));
+		const s1 = await session("t1");
+		tasks.ask("t1", { seq: 1, text: "?", to: ["main"] });
+		s1.finish();
+		await finishedCount(1);
+		(await session("t2")).finish();
+		await finishedCount(2);
+		tasks.markRead("t2");
+		(await session("t3")).finish();
+		await finishedCount(3);
+		// t1 finished first, but it waits for an answer; t2's result was read.
+		await vi.waitFor(() => expect(sessions.get("t2")!.disposed).toBe(true));
+		expect(sessions.get("t1")!.disposed).toBe(false);
+		expect(sessions.get("t3")!.disposed).toBe(false);
 	});
 
 	it("releases old sessions; a released task without a saved session cannot continue", async () => {

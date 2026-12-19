@@ -31,6 +31,12 @@ export interface TaskManagerOptions {
 	transcriptLimit?: number;
 	/** Loads the transcript of a restored task from its saved session. */
 	loadTranscript?: (task: Readonly<Task>) => TranscriptEntry[];
+	/** A tool call (other than `watch`) open this long is reported once (`stalled`). Default 5 min; 0: off. */
+	stallToolMs?: number;
+	/** No progress for this long is reported once per stretch (`stalled`). Default 10 min; 0: off. */
+	stallIdleMs?: number;
+	/** After the wrap-up request at the time limit, the run is stopped after this long at the latest. Default 2 min. */
+	timeGraceMs?: number;
 }
 
 export interface TaskManagerEvents {
@@ -50,6 +56,8 @@ export interface TaskManagerEvents {
 	transcript: [task: Task, entry: TranscriptEntry];
 	/** The main agent got the task's result (see `markRead`). */
 	read: [task: Task];
+	/** A running task seems stuck: a tool call has been open long, or nothing moved on for long. It keeps running. */
+	stalled: [task: Task, reason: string];
 }
 
 export class TaskError extends Error {
@@ -70,6 +78,14 @@ export class TaskError extends Error {
 export const WRAP_UP_MESSAGE =
 	"You have reached your turn limit. Stop working now: make no more tool calls and write your final report, including what is left undone.";
 
+/** Sent once when a run reaches its time limit. The time spent waiting in `watch` does not count. */
+export const TIME_UP_MESSAGE =
+	"You have reached your time limit. Stop working now: make no more tool calls and write your final report, including what is left undone. The task can be continued later.";
+
+const MINUTE = 60_000;
+/** How often running tasks are checked for stalls. */
+const SWEEP_MS = 15_000;
+
 interface Entry {
 	task: Task;
 	spec: TaskSpec;
@@ -84,7 +100,28 @@ interface Entry {
 	wrapUpSent: boolean;
 	/** Why the manager aborted the current run (turn limit, timeout). */
 	stopReason?: string;
+	/** Status of a run the manager aborted: `failed` (turn limit) or `interrupted` (time limit). */
+	stopStatus?: TaskStatus;
 	timer?: NodeJS.Timeout;
+	/** Run time left before the time limit; the clock stops while the task waits in `watch`. */
+	timeLeft?: number;
+	/** When the running segment of the time limit started. */
+	timerAt?: number;
+	/** The time limit was reached and the task asked to wrap up. */
+	timeUp?: boolean;
+	/** A turn ended after the time-limit wrap-up request: the subagent has seen it. */
+	wrapUpTurnDone?: boolean;
+	/** `watch` calls in progress: waiting is not working. */
+	watching: number;
+	/** Tool calls in progress (in order), for the stall check. */
+	openTools: { name: string; summary: string; key?: string; at: number; reported?: boolean }[];
+	/** Last tool call that succeeded and was not a repeat, or the end of a wait. */
+	progressAt: number;
+	idleReported?: boolean;
+	/** Keys of calls that succeeded in this run: doing them again is not progress. */
+	doneKeys: Set<string>;
+	/** Keys of calls that failed and have not succeeded since. */
+	failedKeys: Set<string>;
 	/** Resolves when the last finish (including worktree commit) is complete. */
 	finishing?: Promise<void>;
 	/** Set while the session is disposed and the worktree released. */
@@ -107,6 +144,9 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 	private counter = 0;
 	/** Set during shutdown(): nothing new is launched. */
 	private closing = false;
+	private sweeper?: NodeJS.Timeout;
+	private stallToolMs: number;
+	private stallIdleMs: number;
 
 	constructor(options: TaskManagerOptions) {
 		super();
@@ -114,6 +154,8 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 		this._maxConcurrent = Math.max(1, options.maxConcurrent ?? 4);
 		this._maxRetained = Math.max(0, options.maxRetained ?? 8);
 		this.transcriptLimit = Math.max(50, options.transcriptLimit ?? 2000);
+		this.stallToolMs = Math.max(0, options.stallToolMs ?? 5 * MINUTE);
+		this.stallIdleMs = Math.max(0, options.stallIdleMs ?? 10 * MINUTE);
 	}
 
 	get maxConcurrent(): number {
@@ -125,9 +167,16 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 	}
 
 	/** Change limits at runtime, e.g. after loading config files. Queued tasks start if slots opened. */
-	configure(limits: { maxConcurrent?: number; maxRetained?: number }): void {
+	configure(limits: {
+		maxConcurrent?: number;
+		maxRetained?: number;
+		stallToolMs?: number;
+		stallIdleMs?: number;
+	}): void {
 		if (limits.maxConcurrent !== undefined) this._maxConcurrent = Math.max(1, limits.maxConcurrent);
 		if (limits.maxRetained !== undefined) this._maxRetained = Math.max(0, limits.maxRetained);
+		if (limits.stallToolMs !== undefined) this.stallToolMs = Math.max(0, limits.stallToolMs);
+		if (limits.stallIdleMs !== undefined) this.stallIdleMs = Math.max(0, limits.stallIdleMs);
 		this.pump();
 		void this.release();
 	}
@@ -358,6 +407,8 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 	/** Abort every run, dispose all sessions and forget all tasks. The manager stays usable. */
 	async shutdown(): Promise<void> {
 		this.closing = true;
+		clearInterval(this.sweeper);
+		this.sweeper = undefined;
 		try {
 			// Tasks that already ended finish their bookkeeping first (worktree commit, "finished"),
 			// so their final state is reported and saved instead of being lost.
@@ -385,7 +436,20 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 	// --- internals -------------------------------------------------------------
 
 	private newEntry(task: Task, spec: TaskSpec): Entry {
-		return { task, spec, transcript: [], transcriptLoaded: true, runTurns: 0, wrapUpSent: false, continuing: 0 };
+		return {
+			task,
+			spec,
+			transcript: [],
+			transcriptLoaded: true,
+			runTurns: 0,
+			wrapUpSent: false,
+			continuing: 0,
+			watching: 0,
+			openTools: [],
+			progressAt: Date.now(),
+			doneKeys: new Set(),
+			failedKeys: new Set(),
+		};
 	}
 
 	private require(id: string): Entry {
@@ -487,15 +551,21 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 		entry.runTurns = 0;
 		entry.wrapUpSent = false;
 		entry.stopReason = undefined;
+		entry.stopStatus = undefined;
+		entry.timeUp = false;
+		entry.watching = 0;
+		entry.openTools = [];
+		entry.progressAt = Date.now();
+		entry.idleReported = false;
+		entry.doneKeys = new Set();
+		entry.failedKeys = new Set();
 		task.wrappedUp = undefined;
+		task.toolErrors = undefined;
 		clearTimeout(entry.timer);
-		if (spec.timeoutMs && spec.timeoutMs > 0) {
-			entry.timer = setTimeout(() => {
-				entry.stopReason = `timed out after ${Math.round(spec.timeoutMs! / 60_000)} min`;
-				void entry.handle?.abort().catch(() => {});
-			}, spec.timeoutMs);
-			entry.timer.unref?.();
-		}
+		entry.timer = undefined;
+		entry.timeLeft = spec.timeoutMs && spec.timeoutMs > 0 ? spec.timeoutMs : undefined;
+		this.runClock(entry);
+		this.startSweeper();
 		this.emit("started", task);
 		const run = task.runs;
 		entry.handle!.prompt(text).catch((err) => {
@@ -511,11 +581,42 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 			case "tool_start":
 				task.toolCalls++;
 				task.activity = `${event.name} ${event.summary}`.trim();
+				entry.openTools.push({ name: event.name, summary: event.summary, key: event.key, at });
+				if (event.name === WATCH) {
+					entry.watching++;
+					this.stopClock(entry);
+				}
 				this.record(entry, { kind: "tool", name: event.name, summary: event.summary, at });
 				break;
-			case "tool_end":
+			case "tool_end": {
+				const i = entry.openTools.findIndex((t) => t.name === event.name && t.key === event.key);
+				if (i >= 0) entry.openTools.splice(i, 1);
+				if (event.name === WATCH) {
+					entry.watching = Math.max(0, entry.watching - 1);
+					entry.progressAt = at;
+					if (!entry.watching) this.runClock(entry);
+				}
+				if (event.key) {
+					if (event.isError) entry.failedKeys.add(event.key);
+					else {
+						entry.failedKeys.delete(event.key);
+						if (!entry.doneKeys.has(event.key)) {
+							entry.doneKeys.add(event.key);
+							entry.progressAt = at;
+							entry.idleReported = false;
+						}
+					}
+				} else if (!event.isError) {
+					entry.progressAt = at;
+					entry.idleReported = false;
+				}
 				this.record(entry, { kind: "tool_result", name: event.name, isError: event.isError, text: event.text, at });
 				return;
+			}
+			case "compacted":
+				task.compactions = (task.compactions ?? 0) + 1;
+				this.record(entry, { kind: "info", text: "context compacted", at });
+				break;
 			case "turn": {
 				task.turns++;
 				// An error or an abort is not work done: it does not use up the turn budget.
@@ -524,6 +625,7 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 					task.activity = oneLine(event.text, 120);
 					this.record(entry, { kind: "assistant", text: event.text, at });
 				}
+				if (event.contextPercent !== undefined) task.contextPercent = event.contextPercent;
 				if (event.usage) {
 					const u = event.usage.usage;
 					task.usage.input += (u.input ?? 0) + (u.cacheWrite ?? 0);
@@ -534,6 +636,9 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 				}
 				// Hosts that do not report tool calls: treat every turn as one that continues.
 				this.enforceTurnLimit(entry, spec, event.toolCalls !== 0);
+				// Asked to wrap up at the time limit and still working: stop the run. It can be continued.
+				if (entry.timeUp && event.toolCalls !== 0 && !event.failed && entry.wrapUpTurnDone) this.stopForTime(entry);
+				if (entry.timeUp) entry.wrapUpTurnDone = true;
 				break;
 			}
 			case "retry":
@@ -546,7 +651,7 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 			case "settled":
 				if (task.status !== "running") return;
 				if (event.aborted && entry.stopReason) {
-					this.finish(entry, "failed", { text: event.text, error: entry.stopReason });
+					this.finish(entry, entry.stopStatus ?? "failed", { text: event.text, error: entry.stopReason });
 				} else if (event.aborted) this.finish(entry, "cancelled", { text: event.text });
 				else if (event.error) this.finish(entry, "failed", { text: event.text, error: event.error });
 				else this.finish(entry, "done", { text: event.text });
@@ -562,7 +667,7 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 		// start another turn.
 		if (entry.runTurns >= max && !entry.wrapUpSent && continues) {
 			entry.wrapUpSent = true;
-			entry.task.wrappedUp = true;
+			entry.task.wrappedUp = "turns";
 			this.record(entry, { kind: "info", text: `turn limit (${max}) reached: asked to wrap up`, at: Date.now() });
 			void entry.handle?.steer(WRAP_UP_MESSAGE).catch(() => {});
 		} else if (entry.runTurns >= max + Math.max(0, spec.graceTurns ?? 3) && !entry.stopReason && continues) {
@@ -571,10 +676,94 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 		}
 	}
 
+	/** Starts (or resumes) the time limit's clock, unless the task waits in `watch`. */
+	private runClock(entry: Entry): void {
+		if (entry.timer || entry.timeLeft === undefined || entry.timeUp || entry.watching) return;
+		entry.timerAt = Date.now();
+		entry.timer = setTimeout(() => this.onTimeUp(entry), Math.max(0, entry.timeLeft));
+		entry.timer.unref?.();
+	}
+
+	/** Stops the clock while the task waits: waiting is not working. */
+	private stopClock(entry: Entry): void {
+		if (!entry.timer || entry.timeUp) return;
+		clearTimeout(entry.timer);
+		entry.timer = undefined;
+		if (entry.timeLeft !== undefined && entry.timerAt !== undefined) {
+			entry.timeLeft = Math.max(0, entry.timeLeft - (Date.now() - entry.timerAt));
+		}
+	}
+
+	/** The time limit: ask to wrap up; stop the run if it does not end within the grace time. */
+	private onTimeUp(entry: Entry): void {
+		const { task, spec } = entry;
+		entry.timer = undefined;
+		if (task.status !== "running" || entry.timeUp) return;
+		entry.timeUp = true;
+		entry.wrapUpTurnDone = false;
+		task.wrappedUp = "time";
+		const minutes = Math.round((spec.timeoutMs ?? 0) / MINUTE);
+		this.record(entry, { kind: "info", text: `time limit (${minutes} min) reached: asked to wrap up`, at: Date.now() });
+		void entry.handle?.steer(TIME_UP_MESSAGE).catch(() => {});
+		entry.timer = setTimeout(() => this.stopForTime(entry), this.options.timeGraceMs ?? 2 * MINUTE);
+		entry.timer.unref?.();
+		this.emit("update", task);
+	}
+
+	private stopForTime(entry: Entry): void {
+		if (entry.task.status !== "running" || entry.stopReason) return;
+		const minutes = Math.round((entry.spec.timeoutMs ?? 0) / MINUTE);
+		entry.stopReason = `stopped at the time limit of ${minutes} min`;
+		entry.stopStatus = "interrupted";
+		void entry.handle?.abort().catch(() => {});
+	}
+
+	private startSweeper(): void {
+		if (this.sweeper || (!this.stallToolMs && !this.stallIdleMs)) return;
+		this.sweeper = setInterval(() => this.sweep(), SWEEP_MS);
+		this.sweeper.unref?.();
+	}
+
+	/** Reports running tasks that seem stuck. Each case once: a tool call, or a stretch without progress. */
+	private sweep(now = Date.now()): void {
+		let running = 0;
+		for (const entry of this.entries.values()) {
+			const { task } = entry;
+			if (task.status !== "running" || entry.starting) continue;
+			running++;
+			if (this.stallToolMs) {
+				for (const tool of entry.openTools) {
+					if (tool.reported || tool.name === WATCH || now - tool.at < this.stallToolMs) continue;
+					tool.reported = true;
+					const what = `${tool.name} ${tool.summary}`.trim();
+					this.report(entry, `a tool call (${what}) has been running for ${minutesOf(now - tool.at)}`);
+				}
+			}
+			if (this.stallIdleMs && !entry.watching && !entry.idleReported && now - entry.progressAt >= this.stallIdleMs) {
+				entry.idleReported = true;
+				this.report(
+					entry,
+					`no progress for ${minutesOf(now - entry.progressAt)}: no tool call succeeded that was not a repeat`,
+				);
+			}
+		}
+		if (!running) {
+			clearInterval(this.sweeper);
+			this.sweeper = undefined;
+		}
+	}
+
+	private report(entry: Entry, reason: string): void {
+		this.record(entry, { kind: "info", text: `stalled? ${reason}`, at: Date.now() });
+		this.emit("stalled", entry.task, reason);
+	}
+
 	private finish(entry: Entry, status: TaskStatus, result: { text?: string; error?: string }): void {
 		const { task } = entry;
 		clearTimeout(entry.timer);
 		entry.timer = undefined;
+		entry.timeLeft = undefined;
+		if (status !== "queued" && entry.failedKeys.size) task.toolErrors = entry.failedKeys.size;
 		task.status = status;
 		task.endedAt = Date.now();
 		task.activity = undefined;
@@ -612,11 +801,16 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 		this.pump();
 	}
 
-	/** Dispose sessions of the tasks that finished longest ago, beyond `maxRetained`. */
+	/**
+	 * Dispose sessions beyond `maxRetained`. Results the main agent has read go first, then the rest;
+	 * within each, the ones that finished longest ago. A task with an open question or an unread
+	 * result is the likeliest to be continued soon.
+	 */
 	private async release(): Promise<void> {
+		const keep = (e: Entry) => (e.task.question || !e.task.readAt ? 1 : 0);
 		const finished = [...this.entries.values()]
 			.filter((e) => e.handle && !isActive(e.task.status) && !e.finishing && !e.continuing)
-			.sort((a, b) => (a.task.endedAt ?? 0) - (b.task.endedAt ?? 0));
+			.sort((a, b) => keep(a) - keep(b) || (a.task.endedAt ?? 0) - (b.task.endedAt ?? 0));
 		const excess = finished.slice(0, Math.max(0, finished.length - this.maxRetained));
 		await Promise.allSettled(excess.map((e) => this.releaseEntry(e)));
 	}
@@ -666,6 +860,13 @@ function modelLabel(spec: TaskSpec): string | undefined {
 function normalizeId(id: string): string {
 	const s = id.trim().toLowerCase();
 	return /^\d+$/.test(s) ? `t${s}` : s;
+}
+
+/** The tool whose time does not count as work. */
+const WATCH = "watch";
+
+function minutesOf(ms: number): string {
+	return `${Math.max(1, Math.round(ms / MINUTE))} min`;
 }
 
 function errorText(err: unknown): string {

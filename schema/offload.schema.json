@@ -58,7 +58,17 @@
 		"timeoutMinutes": {
 			"type": "number",
 			"minimum": 0,
-			"description": "Wall-clock limit per run; 0 = none."
+			"description": "Working time per run before the subagent is asked to wrap up; time in watch does not count; 0 = none."
+		},
+		"stallToolMinutes": {
+			"type": "number",
+			"minimum": 0,
+			"description": "Tell the main agent when a subagent's tool call (other than watch) runs this long; 0 = off."
+		},
+		"stallIdleMinutes": {
+			"type": "number",
+			"minimum": 0,
+			"description": "Tell the main agent when a subagent makes no progress (no new successful tool call) for this long; time in watch does not count; 0 = off."
 		},
 		"headlessWaitMinutes": {
 			"type": "number",
