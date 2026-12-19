@@ -27,6 +27,7 @@ You need Node 22.19 or later and git. The tests use pi-ai's faux provider, tempo
 | `npm run test:live`     | the demo scenario against real models; needs keys in `.env`, costs money |
 | `npm run demo:sdk`      | the SDK demo host; see [demo/README.md](demo/README.md)                  |
 | `npm run demo:tui`      | pi with the extension loaded, in the playground                          |
+| `npm run demo:web`      | the web demo (`demo:web:mock` without API calls); needs `demo/web` deps  |
 
 ## Working on the code
 

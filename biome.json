@@ -13,6 +13,7 @@
 	"javascript": {
 		"formatter": { "quoteStyle": "double", "semicolons": "always", "trailingCommas": "all" }
 	},
+	"css": { "parser": { "tailwindDirectives": true } },
 	"assist": { "actions": { "source": { "organizeImports": "on" } } },
 	"linter": {
 		"enabled": true,
@@ -32,6 +33,10 @@
 		{
 			"includes": ["test/**", "demo/**"],
 			"linter": { "rules": { "suspicious": { "noExplicitAny": "off" } } }
+		},
+		{
+			"includes": ["demo/web/src/components/assistant-ui/**", "demo/web/src/components/ui/**"],
+			"linter": { "enabled": false }
 		}
 	]
 }

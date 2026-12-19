@@ -192,7 +192,7 @@ await offload.tasks.steer("t1", "use pnpm instead of npm");
 console.log(offload.tasks.transcript("t1"));
 ```
 
-See [docs/sdk.md](docs/sdk.md) for the options, events and shutdown. A complete terminal host is in [demo/sdk-host.ts](demo/sdk-host.ts).
+See [docs/sdk.md](docs/sdk.md) for the options, events and shutdown. A complete terminal host is in [demo/sdk-host.ts](demo/sdk-host.ts), and a web UI built with [assistant-ui](https://www.assistant-ui.com) is in [demo/web](demo/web) (`npm run demo:web:mock` runs it without an API key).
 
 ## Limitations
 
@@ -210,7 +210,7 @@ See [docs/sdk.md](docs/sdk.md) for the options, events and shutdown. A complete 
 - [SDK hosts](docs/sdk.md): `createOffload`, the `TaskManager` API, events
 - [Architecture](docs/architecture.md): how the pieces fit together
 - [Troubleshooting](docs/troubleshooting.md)
-- [Demo](demo/README.md): a playground project and a scripted walkthrough
+- [Demo](demo/README.md): a playground project, a scripted walkthrough, a terminal host and a web UI
 - [Changelog](CHANGELOG.md)
 
 ## Contributing

@@ -48,3 +48,23 @@ jobs:
       - name: Package
         if: matrix.pi == 'locked'
         run: npm run check:package
+
+  demo-web:
+    name: Web demo
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            demo/web/package-lock.json
+      # The demo uses pi, pi-offload, tsc and tsx from the repository root.
+      - run: npm ci
+      - run: npm ci
+        working-directory: demo/web
+      - name: Typecheck and build
+        run: npm run check
+        working-directory: demo/web

@@ -34,7 +34,7 @@ await offload.tasks.shutdown(); // aborts running subagents, disposes their sess
 session.dispose();
 ```
 
-A complete example with a terminal UI is [demo/sdk-host.ts](../demo/sdk-host.ts).
+A complete example with a terminal UI is [demo/sdk-host.ts](../demo/sdk-host.ts). [demo/web](../demo/web) puts the same host behind an HTTP server with server-sent events and a browser UI built with assistant-ui: the main agent's chat, cards for `delegate` calls and results, and a task panel that steers, continues and cancels tasks through `offload.tasks`.
 
 ## Options
 

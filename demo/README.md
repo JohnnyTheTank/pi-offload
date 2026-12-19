@@ -1,6 +1,6 @@
 # Demo
 
-Two ways to try pi-offload on [`playground/`](playground/), a small JavaScript project with deliberately broken functions and failing tests (`npm test` inside it).
+Three ways to try pi-offload on [`playground/`](playground/), a small JavaScript project with deliberately broken functions and failing tests (`npm test` inside it).
 
 ## Setup
 
@@ -47,7 +47,36 @@ npm run demo:tui -- --subagent-model anthropic/claude-sonnet-5-5:medium
 
 Active tasks show above the editor. <kbd>Alt</kbd>+<kbd>O</kbd> or `/tasks` opens the task browser. `/tasks`, `/steer` and `/cancel` work while the agent is busy.
 
+## 3. A web UI: `npm run demo:web`
+
+[`web/`](web/) is a browser app built with [assistant-ui](https://www.assistant-ui.com). One Node process runs the pi session with pi-offload (like `sdk-host.ts`) and serves the app through Vite on <http://localhost:5173>.
+
+```bash
+npm install --prefix demo/web   # once; pi and pi-offload come from the repository root
+npm run demo:web:mock           # scripted models: no API key, no cost
+npm run demo:web                # real models, chosen as above
+```
+
+- **Chat** with the main agent. `delegate` calls show as cards with the task's live status, and results arrive as their own cards, followed by the main agent's summary. A message sent while the main agent works steers its current turn.
+- **Task panel** on the right: every task with its status, activity, turns, tokens and cost. Open one for its live transcript. Steer a running task, continue a finished one, or cancel it. These go straight to `offload.tasks`, not through the main agent.
+- **Mock mode** (`PI_OFFLOAD_DEMO_FAUX=1`) uses pi-ai's faux provider. The main agent delegates two tasks when asked to fix the tests, calls `task_status` when asked for the status, and answers anything else directly. The subagents read three playground files with a pause before each step (4 s, or `PI_OFFLOAD_DEMO_STEP_MS`), acknowledge steers and change nothing. Mock mode keeps its pi files in a temporary directory and loads no extensions, skills or MCP servers from your setup.
+
+The server listens on 127.0.0.1 only and accepts requests only for its own host name and origin, because the agent can run commands. `PORT` changes the port. The state lives in the server process: reloading the page keeps the conversation and the tasks, restarting the server starts over.
+
+| File                                                     | What it does                                                                  |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| [`server/host.ts`](web/server/host.ts)                   | the pi session, `createOffload()`, models, and the events sent to browsers    |
+| [`server/messages.ts`](web/server/messages.ts)           | pi session events → chat messages; results become `offload_result` tool calls |
+| [`server/main.ts`](web/server/main.ts)                   | HTTP API, server-sent events, Vite middleware                                 |
+| [`server/faux.ts`](web/server/faux.ts)                   | the scripted models of mock mode                                              |
+| [`src/runtime.tsx`](web/src/runtime.tsx)                 | assistant-ui's `useExternalStoreRuntime` over the server's state              |
+| [`src/components/offload/`](web/src/components/offload/) | the `delegate` and result cards, the task panel                               |
+
+The chat itself is assistant-ui's `Thread` from its shadcn registry (`src/components/assistant-ui/`, `src/components/ui/`). The only changes to it: Send replaces Stop while you type during a run, and buttons for features the runtime does not offer (attachments, regenerate) are hidden.
+
 ## A scenario to walk through
+
+In the web demo, the task panel does what `/tasks`, `/steer` and `/cancel` do here.
 
 1. `Fix the failing tests in this project. Do not change the tests.`
    The main agent calls `delegate`, reports that `t1` started, and is free again.
