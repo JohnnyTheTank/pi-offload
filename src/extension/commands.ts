@@ -39,6 +39,8 @@ export function registerCommands(pi: ExtensionAPI, deps: CommandDeps): void {
 					.map((t) => ({ value: t.id, label: t.id, description: `${t.status} · ${oneLine(t.title, 40)}` })),
 			];
 			const p = prefix.trim();
+			// A complete id needs no completion: Enter would accept it instead of running the command.
+			if (items.some((i) => i.value === p)) return null;
 			const hits = items.filter((i) => i.value.startsWith(p));
 			return hits.length ? hits : null;
 		};
@@ -102,6 +104,7 @@ export function registerCommands(pi: ExtensionAPI, deps: CommandDeps): void {
 				const rest = p.slice(4);
 				return (idCompletions("all")(rest) ?? []).map((i) => ({ ...i, value: `log ${i.value}` }));
 			}
+			if (sub.includes(p.trim())) return null;
 			const hits = sub.filter((s) => s.startsWith(p)).map((s) => ({ value: s, label: s }));
 			return hits.length ? hits : null;
 		},

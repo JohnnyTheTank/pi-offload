@@ -1,6 +1,6 @@
 /** Renderers for result messages and the offload tools in pi's TUI. */
-import type { ExtensionAPI, Theme } from "@earendil-works/pi-coding-agent";
-import { Text } from "@earendil-works/pi-tui";
+import { type ExtensionAPI, getMarkdownTheme, type Theme } from "@earendil-works/pi-coding-agent";
+import { Container, Markdown, type MarkdownTheme, Text } from "@earendil-works/pi-tui";
 import { oneLine } from "../core/format.ts";
 import type { TaskStatus } from "../core/types.ts";
 
@@ -36,17 +36,26 @@ export function registerMessageRenderers(pi: ExtensionAPI): void {
 				: (statuses[0] ?? "done");
 		const content = typeof message.content === "string" ? message.content : "";
 		const [head = "", ...rest] = content.split("\n");
-		let out = theme.fg(statusColor(worst), theme.bold(head));
+		const heading = theme.fg(statusColor(worst), theme.bold(head));
 		const body = rest.join("\n").trim();
-		if (body) {
-			const lines = body.split("\n");
-			const shown = options.expanded ? lines : lines.slice(0, 8);
-			out += `\n${shown.join("\n")}`;
-			if (shown.length < lines.length) {
-				out += `\n${theme.fg("dim", `… ${lines.length - shown.length} more lines (${options.keyHint("app.tools.expand", "to expand")})`)}`;
-			}
-		}
-		return new Text(out, options.outputPad, 0);
+		if (!body) return new Text(heading, options.outputPad, 0);
+		const lines = body.split("\n");
+		const shown = options.expanded ? lines : lines.slice(0, 8);
+		const more =
+			shown.length < lines.length
+				? theme.fg(
+						"dim",
+						`… ${lines.length - shown.length} more lines (${options.keyHint("app.tools.expand", "to expand")})`,
+					)
+				: "";
+		const md = markdownTheme();
+		if (!md) return new Text([heading, ...shown, more].filter(Boolean).join("\n"), options.outputPad, 0);
+		// Subagent results are markdown; render them like assistant messages.
+		const box = new Container();
+		box.addChild(new Text(heading, options.outputPad, 0));
+		box.addChild(new Markdown(shown.join("\n"), options.outputPad, 0, md));
+		if (more) box.addChild(new Text(more, options.outputPad, 0));
+		return box;
 	});
 }
 
@@ -88,4 +97,13 @@ export function toolRenderers(name: "delegate" | "task_status" | "task_steer" | 
 			return new Text(more > 0 ? `${body}\n${theme.fg("dim", `… ${more} more lines`)}` : body, 0, 0);
 		},
 	};
+}
+
+/** pi's markdown theme, or undefined where no theme is initialised (some SDK hosts, tests). */
+function markdownTheme(): MarkdownTheme | undefined {
+	try {
+		return getMarkdownTheme();
+	} catch {
+		return undefined;
+	}
 }

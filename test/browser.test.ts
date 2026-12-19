@@ -3,7 +3,7 @@ import { type TUI, visibleWidth } from "@earendil-works/pi-tui";
 import { describe, expect, it, vi } from "vitest";
 import { TaskManager } from "../src/core/task-manager.ts";
 import type { SubagentEvent, SubagentHandle } from "../src/core/types.ts";
-import { TaskBrowser } from "../src/tui/browser.ts";
+import { TaskBrowser, transcriptLines } from "../src/tui/browser.ts";
 
 const theme = { fg: (_c: string, s: string) => s, bold: (s: string) => s } as unknown as Theme;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: strips ANSI escapes
@@ -82,5 +82,12 @@ describe("task browser", () => {
 		expect(lines.join("\n")).toContain("No tasks yet");
 		expect(lines.every((l) => visibleWidth(l) <= 40)).toBe(true);
 		browser.dispose();
+	});
+
+	it("indents wrapped transcript lines under their marker", () => {
+		const lines = transcriptLines([{ kind: "info", text: "worktree /a/very/long/path/that/wraps", at: 0 }], 20, theme);
+		expect(lines.length).toBeGreaterThan(1);
+		expect(lines[0]).toMatch(/^· /);
+		for (const line of lines.slice(1)) expect(line).toMatch(/^ {2}\S/);
 	});
 });

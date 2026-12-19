@@ -27,8 +27,10 @@ type View = { kind: "list" } | { kind: "detail"; id: string };
 export function transcriptLines(entries: readonly TranscriptEntry[], width: number, theme: Theme): string[] {
 	const out: string[] = [];
 	const push = (text: string, style: (s: string) => string, prefix = "") => {
-		for (const line of wrapTextWithAnsi(text, Math.max(10, width - visibleWidth(prefix))))
-			out.push(prefix + style(line));
+		const indent = " ".repeat(visibleWidth(prefix));
+		wrapTextWithAnsi(text, Math.max(10, width - indent.length)).forEach((line, i) => {
+			out.push((i === 0 ? prefix : indent) + style(line));
+		});
 	};
 	for (const e of entries) {
 		switch (e.kind) {

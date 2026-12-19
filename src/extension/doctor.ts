@@ -1,5 +1,5 @@
 /** `/offload doctor` and `/offload config`: what pi-offload sees and what is wrong. */
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { getAgentDir, VERSION } from "@earendil-works/pi-coding-agent";
 import type { AgentCatalog } from "../core/agents.ts";
@@ -93,9 +93,9 @@ export async function doctorReport(input: DoctorInput): Promise<string> {
 			input.tasks
 				.list()
 				.filter((t) => isActive(t.status) || (t.worktree && !t.worktree.removed))
-				.map((t) => t.worktree?.path),
+				.flatMap((t) => (t.worktree ? [realPath(t.worktree.path)] : [])),
 		);
-		const stale = worktrees.filter((w) => !used.has(w.path));
+		const stale = worktrees.filter((w) => !used.has(realPath(w.path)));
 		lines.push(ok(`repository ${repo.stdout.trim()}`));
 		if (stale.length) {
 			lines.push(warn(`${stale.length} worktree(s) not used by a task:`));
@@ -123,4 +123,13 @@ export function configReport(loaded: LoadedConfig): string {
 		`global file:  ${loaded.files.global}`,
 		`project file: ${loaded.files.project ?? "none"}`,
 	].join("\n");
+}
+
+/** Resolves symlinks such as macOS's /var -> /private/var, so paths from git and from tasks compare equal. */
+function realPath(p: string): string {
+	try {
+		return realpathSync(p);
+	} catch {
+		return p;
+	}
 }

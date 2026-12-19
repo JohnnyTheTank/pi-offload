@@ -354,9 +354,10 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 				pi.sendMessage(
 					{
 						customType: NOTE_MESSAGE,
-						content: `[offload] The user sent task ${task.id} a message directly: ${message}`,
+						content: `[offload] For your information, no action needed: the user sent task ${task.id} a message directly: ${message}`,
 						display: false,
 					},
+					// Context for the main agent (also for the summary of this task's result), not a request.
 					{ triggerTurn: false },
 				),
 			);

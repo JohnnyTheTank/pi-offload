@@ -261,7 +261,9 @@ describe("pi-offload extension", () => {
 		} finally {
 			log.mockRestore();
 		}
-		// A user steer leaves a note for the main agent.
-		expect(JSON.stringify(main.messages)).toContain("The user sent task t1 a message directly: use tabs");
+		// A user steer leaves a note for the main agent, marked as needing no action.
+		expect(JSON.stringify(main.messages)).toContain(
+			"no action needed: the user sent task t1 a message directly: use tabs",
+		);
 	});
 });
