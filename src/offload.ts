@@ -254,6 +254,7 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 				tools: agent.tools && [
 					...new Set([...agent.tools, ...(c.scratchpad !== "off" ? SCRATCHPAD_TASK_TOOLS : []), WATCH_TOOL]),
 				],
+				excludeTools: agent.disallowedTools,
 				systemPrompt: agent.systemPrompt,
 				promptMode: agent.promptMode,
 				maxTurns: agent.maxTurns ?? c.maxTurns,

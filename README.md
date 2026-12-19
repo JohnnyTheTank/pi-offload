@@ -18,7 +18,7 @@
 - **Waiting that costs nothing.** A subagent waits for a log line, a finished build or a server with the `watch` tool: no model calls until something happens, and a message from you still reaches it at once.
 - **Reports while it runs.** A subagent that watches a log, a terminal or a build tells the main agent what it finds the moment it finds it, and keeps watching. You hear about an error when it happens, not when the task ends.
 - **Live task browser.** `/tasks` or <kbd>Alt</kbd>+<kbd>O</kbd> lists every task. Open one to follow its transcript as it happens.
-- **Agents.** Use the built-in `scout` (read-only) and `reviewer` agents, or write your own as markdown files with a model, a tool allowlist, a turn limit and a prompt.
+- **Agents.** Use the built-in `scout` (read-only), `reviewer` and `worker` agents, write your own as markdown files with a model, a tool allow- or denylist, a turn limit and a prompt, or install pi packages that ship agents.
 - **Git worktree isolation.** With `isolation: "worktree"`, a task works on its own branch in a separate checkout. Parallel edits do not collide.
 - **Survives restarts.** Tasks are saved with the session. After a restart, `/steer` continues any of them where it stopped.
 - **Budget and cost.** Turn limits with a wrap-up request, optional timeouts, and per-task tokens and cost. Subagent spend counts in pi's session totals.
@@ -115,13 +115,14 @@ pi's `--no-extensions`, `--no-mcp`, `--no-skills` and `--no-context-files` flags
 
 ## Agents
 
-| Agent      | Tools                    | Use                                                         |
-| ---------- | ------------------------ | ----------------------------------------------------------- |
-| `general`  | same as the main agent   | default, any task                                           |
-| `scout`    | `read grep find ls`      | read-only exploration, reports files and how things connect |
-| `reviewer` | `read grep find ls bash` | finds bugs and risks, may run tests, never edits            |
+| Agent      | Tools                    | Use                                                     |
+| ---------- | ------------------------ | ------------------------------------------------------- |
+| `general`  | same as the main agent   | default, any task                                       |
+| `scout`    | `read grep find ls`      | read-only exploration, reports files and where to start |
+| `reviewer` | `read grep find ls bash` | finds defects with evidence, may run tests, never edits |
+| `worker`   | same as the main agent   | the smallest correct change for a clearly scoped task   |
 
-Add your own in `~/.pi/agent/agents/*.md` or, in trusted projects, in `.pi/agents/*.md`:
+Add your own in `~/.pi/agent/agents/*.md` or `~/.agents/agents/*.md`, or, in trusted projects, in `.pi/agents/*.md` or `.agents/agents/*.md`. pi packages can ship agents too:
 
 ```markdown
 ---
@@ -173,6 +174,8 @@ Not every task needs the same model. The main agent gives each task a tier, and 
 	}
 }
 ```
+
+To choose the models from current rankings and the providers you have, ask the main agent to run the bundled `tune-models` skill (`/skill:tune-models`). It shows its choice and writes `offload.json` only after you agree.
 
 A tier you leave out uses the default subagent model, with thinking at most `low` for `fast` and at least `high` for `strong`. So routing works without any configuration, and naming models makes it stronger. The main agent is told to keep work that needs judgement off the `fast` tier and to start a task again one tier up when a result is weak. An agent file can set `tier:` for its tasks. `/offload doctor` shows what each tier runs on, and the reply to `delegate` names the model that was used.
 
@@ -241,6 +244,7 @@ See [docs/sdk.md](docs/sdk.md) for the options, events and shutdown. A complete 
 - [SDK hosts](docs/sdk.md): `createOffload`, the `TaskManager` API, events
 - [Architecture](docs/architecture.md): how the pieces fit together
 - [Troubleshooting](docs/troubleshooting.md)
+- [Backlog](docs/backlog.md): ideas from other subagent extensions, not planned yet
 - [Demo](demo/README.md): a playground project, a scripted walkthrough, a terminal host and a web UI
 - [Changelog](CHANGELOG.md)
 

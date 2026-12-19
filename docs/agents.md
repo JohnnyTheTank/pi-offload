@@ -4,11 +4,12 @@ An agent is a preset for subagents: a description the main agent reads, plus an 
 
 ## Built-in agents
 
-| Agent      | Tools                    | Prompt                                                                                   |
-| ---------- | ------------------------ | ---------------------------------------------------------------------------------------- |
-| `general`  | same as the main agent   | none beyond the subagent rules. The default.                                             |
-| `scout`    | `read grep find ls`      | explore quickly, report files with line numbers and how they connect, change nothing     |
-| `reviewer` | `read grep find ls bash` | find real problems ordered by severity with `file:line`; run tests if useful, never edit |
+| Agent      | Tools                    | Prompt                                                                                                                                                       |
+| ---------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `general`  | same as the main agent   | none beyond the subagent rules. The default.                                                                                                                 |
+| `scout`    | `read grep find ls`      | find the smallest context the next step needs; report Files, Key code, How it fits together and Start here; change nothing                                   |
+| `reviewer` | `read grep find ls bash` | report only defects backed by evidence, labelled P0–P2 with `file:line`; for a diff only what it introduces; end with a merge verdict; run tests, never edit |
+| `worker`   | same as the main agent   | the smallest correct change; ask about decisions the task does not settle; never claim success without edits; report Implemented, Changed files, Validation  |
 
 A file with the same name overrides a built-in agent.
 
@@ -16,12 +17,15 @@ A file with the same name overrides a built-in agent.
 
 Agents are markdown files with YAML frontmatter. The body is the agent's system prompt.
 
-| Location                       | Scope                                                                          |
-| ------------------------------ | ------------------------------------------------------------------------------ |
-| `~/.pi/agent/agents/<name>.md` | all projects                                                                   |
-| `.pi/agents/<name>.md`         | one project, nearest from the working directory upwards, trusted projects only |
+| Location                       | Scope                                                                                           |
+| ------------------------------ | ----------------------------------------------------------------------------------------------- |
+| installed pi packages          | all projects (user packages) or one project (project packages, trusted projects only)           |
+| `~/.agents/agents/<name>.md`   | all projects, shared with other agent tools                                                     |
+| `~/.pi/agent/agents/<name>.md` | all projects                                                                                    |
+| `.agents/agents/<name>.md`     | one project: every such directory from the git root down to the working directory, trusted only |
+| `.pi/agents/<name>.md`         | one project, nearest from the working directory upwards, trusted projects only                  |
 
-A project agent overrides a user agent of the same name, and both override built-ins. pi-offload reads agent files when a session starts; use `/reload` after a change. `/offload agents` lists what it found, and `/offload doctor` shows files that failed to parse.
+Later rows win: a project agent overrides a user agent of the same name, a user agent overrides a package's, and all of them override built-ins. Among `.agents/agents` directories, the one nearest the working directory wins. pi-offload reads agent files when a session starts; use `/reload` after a change. `/offload agents` lists what it found, and `/offload doctor` shows files that failed to parse.
 
 ```markdown
 ---
@@ -40,6 +44,20 @@ tests of every file you touch, and run them before you finish.
 
 More examples are in [examples/agents](../examples/agents).
 
+### Agents in pi packages
+
+A pi package lists its agent files or directories in `package.json`:
+
+```json
+{
+	"pi": {
+		"subagents": { "agents": ["./agents"] }
+	}
+}
+```
+
+pi-offload reads this from the packages pi has installed (`pi install`), not from `node_modules`. Paths must stay inside the package. The same key (and the older top-level `"pi-subagents": { "agents": [...] }`) is read by other pi subagent extensions, so one package can serve all of them.
+
 ### Fields
 
 | Field                        | Default                     | Meaning                                                                                                                                                         |
@@ -50,6 +68,7 @@ More examples are in [examples/agents](../examples/agents).
 | `thinking`                   | from `model` or the default | `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`.                                                                                                    |
 | `tier`                       | `standard`                  | `fast`, `standard` or `strong`: the [model tier](../README.md#model-routing) for this agent's tasks when the `delegate` call names none.                        |
 | `tools`                      | all tools of the main agent | A strict allowlist, as a comma-separated string or a YAML list. It applies to extension and MCP tools too: name those exactly, e.g. `mcp__github__search_code`. |
+| `disallowed_tools`           | none                        | A denylist of tool names or patterns, applied after `tools`, extension and MCP tools included. Easier than an allowlist for "everything except `bash`".         |
 | `max_turns` (`maxTurns`)     | `maxTurns` from the config  | Turn limit for this agent. `0` means no limit.                                                                                                                  |
 | `isolation`                  | `none`                      | `worktree` runs every task of this agent in its own git worktree.                                                                                               |
 | `prompt_mode` (`promptMode`) | `append`                    | `append` adds the body after pi-offload's subagent rules. `replace` uses only the body.                                                                         |
@@ -68,7 +87,10 @@ For one task, the most specific setting wins:
 
 Unless an agent uses `prompt_mode: replace`, each subagent's system prompt ends with these rules:
 
-- Work autonomously to completion. Don't ask questions; make reasonable assumptions and state them.
+- Work autonomously to completion. For details the task leaves open, make reasonable assumptions and state them.
+- Ask with `ask_question` about decisions that are not its own (scope, behaviour users would notice, anything risky or hard to undo), and keep doing the rest meanwhile.
 - Messages that arrive while it works override earlier instructions.
 - Leave changes it did not make alone, because other subagents may work in the same directory.
+- A check it did not run, or one still pending (CI, a deploy), has not passed.
+- Write long command output to a file and read its end.
 - Finish with a concise report: what it did, files changed, results of checks, open issues.
