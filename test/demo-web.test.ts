@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
-import { createHost } from "../demo/web/server/host.ts";
+import { createHost, waitingAfter } from "../demo/web/server/host.ts";
 import { ChatLog } from "../demo/web/server/messages.ts";
 import type { ScratchpadEntry, ServerEvent } from "../demo/web/server/protocol.ts";
 import { addNote, authorLabel, unseenCount } from "../demo/web/src/lib/notes.ts";
@@ -134,6 +134,26 @@ describe("demo web ChatLog", () => {
 		expect(log.messages).toHaveLength(1);
 		expect(log.messages[0]!.parts[0]).toMatchObject({ toolName: "offload_notice", result: "note" });
 
+		// A report of running tasks to the main agent becomes a card with its scratchpad entries.
+		log.apply(
+			ev({
+				type: "message_start",
+				message: {
+					role: "custom",
+					customType: "offload-scratchpad",
+					display: true,
+					content: "[scratchpad] A report …\n#4 t1 …",
+					details: { seqs: [4, "x", 5] },
+				},
+			}),
+		);
+		expect(log.messages[1]!.parts[0]).toMatchObject({
+			toolName: "offload_report",
+			args: { seqs: [4, 5] },
+			result: "[scratchpad] A report …\n#4 t1 …",
+		});
+		log.messages.splice(1);
+
 		log.apply(user("go"));
 		stream(log, assistant([], { stopReason: "error", errorMessage: "rate limited" }));
 		log.apply(user("again"));
@@ -144,6 +164,25 @@ describe("demo web ChatLog", () => {
 			["user", undefined, undefined],
 			["assistant", "cancelled", undefined],
 		]);
+	});
+});
+
+describe("demo web watch", () => {
+	it("marks a task as waiting from its watch call until the watch returns", () => {
+		const at = 0;
+		const watch = { kind: "tool", name: "watch", summary: "logs/server.log /ERROR/", at } as const;
+		let waiting = waitingAfter(undefined, watch);
+		expect(waiting).toBe("logs/server.log /ERROR/");
+		// Notes and steers that arrive meanwhile do not end it; the tool's result does.
+		waiting = waitingAfter(waiting, { kind: "note", text: "#2 …", at });
+		waiting = waitingAfter(waiting, { kind: "steer", text: "also WARN", at });
+		expect(waiting).toBe("logs/server.log /ERROR/");
+		expect(waitingAfter(waiting, { kind: "tool_result", name: "watch", isError: false, text: "1 new…", at })).toBe(
+			undefined,
+		);
+		// Another tool starts: the task works again.
+		expect(waitingAfter(waiting, { kind: "tool", name: "bash", summary: "ls", at })).toBe(undefined);
+		expect(waitingAfter(undefined, { kind: "tool", name: "watch", summary: "", at })).toBe("a change");
 	});
 });
 

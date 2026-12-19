@@ -12,6 +12,7 @@ All notable changes to pi-offload are documented here. The format follows [Keep 
 - `offload.scratchpad`, the `offload:note` event, `scratchpadExtension()` and the `taskExtensions` subagent option for SDK hosts.
 - A web demo in `demo/web` built with assistant-ui: chat with the main agent, cards for delegated tasks and their results, and a task panel with live transcripts, steering, continuing and cancelling. `npm run demo:web:mock` runs it with scripted models and no API key. See [demo/README.md](demo/README.md).
 - The web demo has a Scratchpad tab with all entries and a form to post a note to all tasks, and shows received entries in a task's transcript.
+- The web demo shows reports and questions of running tasks as their own cards in the chat, and marks a task that waits in `watch` with what it waits for. The task list and widget name a watch by its file or command and pattern (`logs/server.log /ERROR/`).
 
 - `watch` tool for subagents: wait for a matching line in a file, or for a command's output to match or change, without model calls while waiting. A message for the task ends the wait, so a watching task stays steerable. A second watch of a file continues where the first stopped. See [docs/watching.md](docs/watching.md).
 - Model routing. The main agent gives each task a tier (`fast`, `standard`, `strong`) with the new `tier` parameter of `delegate`, and the config key `models` maps tiers to models. A tier without a model uses the default model with less or more thinking. Agent files can set `tier:`. `/offload doctor` lists what each tier runs on.

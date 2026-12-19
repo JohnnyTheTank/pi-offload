@@ -96,7 +96,7 @@ export function loadTranscript(sessionFile: string): TranscriptEntry[] {
 			if (text) out.push({ kind: "assistant", text, at });
 			for (const block of msg.content as { type?: string; name?: string; arguments?: unknown }[]) {
 				if (block?.type === "toolCall" && block.name) {
-					out.push({ kind: "tool", name: block.name, summary: summarizeArgs(block.arguments), at });
+					out.push({ kind: "tool", name: block.name, summary: summarizeArgs(block.arguments, block.name), at });
 				}
 			}
 		} else if (msg.role === "toolResult") {

@@ -3,7 +3,15 @@
  * steer, continue and cancel) and the scratchpad the tasks share. Both call pi-offload directly
  * through the server, without the main agent in between.
  */
-import { ArrowLeftIcon, GitBranchIcon, Loader2Icon, SquareIcon, StickyNoteIcon, WrenchIcon } from "lucide-react";
+import {
+	ArrowLeftIcon,
+	EyeIcon,
+	GitBranchIcon,
+	Loader2Icon,
+	SquareIcon,
+	StickyNoteIcon,
+	WrenchIcon,
+} from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -12,7 +20,7 @@ import { authorLabel, unseenCount } from "@/lib/notes";
 import { cn } from "@/lib/utils";
 import { selectTask, showError, showPanel, useStore, writeNote } from "@/store";
 import type { ScratchpadEntry, TaskView, TranscriptEntry } from "../../../server/protocol.ts";
-import { elapsed, isActive, StatusBadge, usageLine, useNow } from "./status.tsx";
+import { activityLine, elapsed, isActive, StatusBadge, usageLine, useNow } from "./status.tsx";
 
 export function TaskPanel() {
 	const selected = useStore((s) => (s.selected ? s.tasks[s.selected] : undefined));
@@ -232,8 +240,9 @@ function TaskRow({ task }: { task: TaskView }) {
 					<StatusBadge status={task.status} />
 				</span>
 				<span className="text-muted-foreground flex w-full items-center gap-2 text-xs">
+					{task.waiting && <EyeIcon className="size-3 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden />}
 					<span className="min-w-0 flex-1 truncate">
-						{isActive(task.status) ? task.activity || "working…" : task.error || usageLine(task)}
+						{isActive(task.status) ? activityLine(task) : task.error || usageLine(task)}
 					</span>
 					{task.agent && task.agent !== "general" && <span>{task.agent}</span>}
 					<span className="font-mono tabular-nums">{elapsed(task, now)}</span>
@@ -283,7 +292,12 @@ function TaskDetail({ task }: { task: TaskView }) {
 				{task.error && <p className="text-destructive mt-2 ps-9 text-xs">{task.error}</p>}
 			</div>
 
-			<Transcript entries={transcript} running={task.status === "running"} activity={task.activity} />
+			<Transcript
+				entries={transcript}
+				running={task.status === "running"}
+				activity={task.activity}
+				waiting={task.waiting}
+			/>
 
 			<SteerForm task={task} active={active} />
 		</div>
@@ -294,10 +308,12 @@ function Transcript({
 	entries,
 	running,
 	activity,
+	waiting,
 }: {
 	entries: TranscriptEntry[] | undefined;
 	running: boolean;
 	activity?: string;
+	waiting?: string;
 }) {
 	const ref = useRef<HTMLDivElement>(null);
 	const stick = useRef(true);
@@ -305,7 +321,7 @@ function Transcript({
 	useEffect(() => {
 		const el = ref.current;
 		if (el && stick.current) el.scrollTop = el.scrollHeight;
-	}, [entries?.length, activity]);
+	}, [entries?.length, activity, waiting]);
 
 	return (
 		<div
@@ -326,14 +342,36 @@ function Transcript({
 						// biome-ignore lint/suspicious/noArrayIndexKey: entries are append-only
 						<TranscriptItem key={i} entry={e} />
 					))}
-					{running && (
-						<li className="text-muted-foreground flex items-center gap-2 text-xs">
-							<Loader2Icon className="size-3.5 animate-spin" aria-hidden /> {activity || "working…"}
-						</li>
+					{running && waiting ? (
+						<WaitingLine target={waiting} />
+					) : (
+						running && (
+							<li className="text-muted-foreground flex items-center gap-2 text-xs">
+								<Loader2Icon className="size-3.5 animate-spin" aria-hidden /> {activity || "working…"}
+							</li>
+						)
 					)}
 				</ol>
 			)}
 		</div>
+	);
+}
+
+/** A task waiting in `watch`: its model is not called until the wait ends. */
+function WaitingLine({ target }: { target: string }) {
+	return (
+		<li className="rounded-lg border border-sky-500/30 bg-sky-500/[0.06] px-2.5 py-2 text-xs">
+			<div className="flex items-center gap-2 font-medium text-sky-700 dark:text-sky-300">
+				<span className="relative flex size-2" aria-hidden>
+					<span className="absolute inline-flex size-full animate-ping rounded-full bg-sky-500 opacity-60" />
+					<span className="relative inline-flex size-2 rounded-full bg-sky-500" />
+				</span>
+				Waiting for <span className="truncate font-mono font-normal">{target}</span>
+			</div>
+			<div className="text-muted-foreground mt-1 ps-4">
+				No model calls while it waits. A match, a steer or a note addressed to it ends the wait.
+			</div>
+		</li>
 	);
 }
 
@@ -353,7 +391,11 @@ function TranscriptItem({ entry }: { entry: TranscriptEntry }) {
 		case "tool":
 			return (
 				<li className="text-muted-foreground flex items-center gap-1.5 font-mono text-xs">
-					<WrenchIcon className="size-3 shrink-0" aria-hidden />
+					{entry.name === "watch" ? (
+						<EyeIcon className="size-3 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden />
+					) : (
+						<WrenchIcon className="size-3 shrink-0" aria-hidden />
+					)}
 					<span className="text-foreground">{entry.name}</span>
 					<span className="truncate">{entry.summary}</span>
 				</li>

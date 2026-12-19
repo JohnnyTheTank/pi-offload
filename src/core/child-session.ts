@@ -196,7 +196,7 @@ export function wrapSession(
 				endLaunch();
 				break;
 			case "tool_execution_start":
-				emit({ type: "tool_start", name: event.toolName, summary: summarizeArgs(event.args) });
+				emit({ type: "tool_start", name: event.toolName, summary: summarizeArgs(event.args, event.toolName) });
 				break;
 			case "tool_execution_end":
 				emit({
@@ -312,9 +312,16 @@ export function textOf(content: unknown): string {
 }
 
 /** Short human summary of tool arguments, e.g. a path or command. */
-export function summarizeArgs(args: unknown): string {
+export function summarizeArgs(args: unknown, tool?: string): string {
 	if (!args || typeof args !== "object") return "";
 	const a = args as Record<string, unknown>;
+	if (tool === "watch") {
+		// What it waits for: "logs/server.log /ERROR/" or "$ curl -sf …/health".
+		const target = typeof a.file === "string" ? a.file : typeof a.command === "string" ? `$ ${a.command}` : "";
+		const pattern = typeof a.pattern === "string" && a.pattern ? ` /${a.pattern}/` : "";
+		const line = `${target}${pattern}`.replace(/\s+/g, " ").trim();
+		return line.length > 80 ? `${line.slice(0, 79)}…` : line;
+	}
 	for (const key of ["command", "path", "file_path", "file", "pattern", "query", "url", "code"]) {
 		const value = a[key];
 		if (typeof value === "string") {

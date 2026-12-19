@@ -33,6 +33,13 @@ export interface ChatMessage {
 /** Synthetic tool names for pi-offload's own messages, so the browser can render them as cards. */
 export const RESULT_TOOL = "offload_result";
 export const NOTICE_TOOL = "offload_notice";
+/** A report from running tasks to the main agent (scratchpad entries with `to: ["main"]`). */
+export const REPORT_TOOL = "offload_report";
+
+/** Arguments of the synthetic `offload_report` tool call: the numbers of the scratchpad entries. */
+export interface ReportArgs {
+	seqs: number[];
+}
 
 export type TaskStatus = "queued" | "running" | "done" | "failed" | "cancelled" | "interrupted";
 
@@ -61,6 +68,8 @@ export interface TaskView {
 	runs: number;
 	worktree?: { branch: string; path: string; commits?: number; diffstat?: string; removed?: boolean };
 	canContinue: boolean;
+	/** The task waits in `watch` for this ("logs/server.log /ERROR/"); its model is not called meanwhile. */
+	waiting?: string;
 }
 
 /** pi-offload's `TranscriptEntry`. */
@@ -92,6 +101,8 @@ export interface ScratchpadEntry {
 	topic?: string;
 	/** Task ids the entry is meant for; none means everyone. */
 	to?: string[];
+	/** The author asked this with `ask_question` and waits for an answer. */
+	question?: boolean;
 }
 
 /** Reply to `POST /api/scratchpad`. */

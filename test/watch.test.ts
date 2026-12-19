@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { summarizeArgs } from "../src/core/child-session.ts";
 import {
 	describeWatch,
 	WATCH_LINES_MAX,
@@ -158,7 +159,8 @@ describe.skipIf(process.platform === "win32")("watchCommand", () => {
 		expect(describeWatch(changed, "`cat app.log`", "command", false)).toMatch(/The output of `cat app.log` changed/);
 
 		afterFirstRun(() => fs.writeFileSync(path.join(dir, "ready"), ""));
-		const code = await watchCommand("touch ran; test -f ready", base());
+		// The marker comes after the check, so the first run's exit code is the one before the change.
+		const code = await watchCommand("test -f ready; status=$?; touch ran; exit $status", base());
 		expect(code).toMatchObject({ end: "change", exitCode: 0, lines: [] });
 		expect(describeWatch(code, "`test -f ready`", "command", false)).toContain("(no output)");
 	});
@@ -181,6 +183,18 @@ describe.skipIf(process.platform === "win32")("watchCommand", () => {
 		const slow = await watchCommand("sleep 30", { ...base(), timeoutMs: 100, runTimeoutMs: 50, pattern: /x/ });
 		expect(slow.end).toBe("timeout");
 		expect(slow.notes.join()).toContain("took longer than");
+	});
+});
+
+describe("summarizeArgs for watch", () => {
+	it("names what the task waits for", () => {
+		expect(summarizeArgs({ file: "logs/server.log", pattern: "ERROR|FATAL" }, "watch")).toBe(
+			"logs/server.log /ERROR|FATAL/",
+		);
+		expect(summarizeArgs({ command: "curl -sf  localhost:3000" }, "watch")).toBe("$ curl -sf localhost:3000");
+		expect(summarizeArgs({ file: "a".repeat(100) }, "watch")).toHaveLength(80);
+		// Other tools keep their summary.
+		expect(summarizeArgs({ path: "src", pattern: "x" }, "grep")).toBe("src");
 	});
 });
 

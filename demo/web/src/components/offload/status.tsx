@@ -28,6 +28,12 @@ export function StatusBadge({ status, className }: { status: TaskStatus; classNa
 
 export const isActive = (status: TaskStatus) => status === "queued" || status === "running";
 
+/** What an active task does right now, in a few words. */
+export function activityLine(task: TaskView): string {
+	if (task.waiting) return `waiting for ${task.waiting} · no model calls`;
+	return task.activity || "working…";
+}
+
 /** Re-renders every second while `active`, for live durations. */
 export function useNow(active: boolean): number {
 	const [now, setNow] = useState(() => Date.now());

@@ -7,10 +7,11 @@
  * new block. pi-offload's result messages become a synthetic `offload_result` tool call.
  */
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
-import { type ChatMessage, type ChatPart, NOTICE_TOOL, RESULT_TOOL } from "./protocol.ts";
+import { type ChatMessage, type ChatPart, NOTICE_TOOL, REPORT_TOOL, RESULT_TOOL } from "./protocol.ts";
 
 /** pi-offload's custom message types (see src/tui/renderers.ts). */
 const RESULT_MESSAGE = "offload-result";
+const SCRATCHPAD_MESSAGE = "offload-scratchpad";
 
 type Content = string | readonly { type: string; text?: string; thinking?: string; [key: string]: unknown }[];
 
@@ -104,13 +105,24 @@ export class ChatLog {
 					if (this.running) this.current = { message, base: message.parts.length };
 					return;
 				}
-				const notice: ChatPart = {
-					type: "tool-call",
-					toolCallId: `notice-${this.seq + 1}`,
-					toolName: NOTICE_TOOL,
-					args: { customType: m.customType },
-					result: text,
-				};
+				const details = (m.details as Record<string, unknown> | undefined) ?? {};
+				const notice: ChatPart =
+					m.customType === SCRATCHPAD_MESSAGE
+						? {
+								// Reports from running tasks: a card that shows the scratchpad entries.
+								type: "tool-call",
+								toolCallId: `report-${this.seq + 1}`,
+								toolName: REPORT_TOOL,
+								args: { seqs: Array.isArray(details.seqs) ? details.seqs.filter((n) => typeof n === "number") : [] },
+								result: text,
+							}
+						: {
+								type: "tool-call",
+								toolCallId: `notice-${this.seq + 1}`,
+								toolName: NOTICE_TOOL,
+								args: { customType: m.customType },
+								result: text,
+							};
 				if (this.current) {
 					this.current.message.parts.push(notice);
 					this.current.base++;

@@ -110,7 +110,7 @@ export async function createHost(repoRoot: string): Promise<Host> {
 		dirtyMessages.clear();
 		for (const id of dirtyTasks) {
 			const task = offload.tasks.get(id);
-			if (task) send({ type: "task", data: toView(offload, task) });
+			if (task) send({ type: "task", data: toView(task) });
 		}
 		dirtyTasks.clear();
 	};
@@ -135,7 +135,18 @@ export async function createHost(repoRoot: string): Promise<Host> {
 		schedule();
 	};
 	for (const name of ["created", "started", "update", "finished"] as const) offload.tasks.on(name, taskChanged);
+	// Tasks that wait in `watch`, and for what. A wait ends with the tool's result or the run.
+	const waiting = new Map<string, string>();
+	const toView = (task: Readonly<Task>) => viewOf(offload, task, waiting.get(task.id));
+	offload.tasks.on("finished", (task: Task) => waiting.delete(task.id));
 	offload.tasks.on("transcript", (task: Task, entry: TranscriptEntry) => {
+		const before = waiting.get(task.id);
+		const after = waitingAfter(before, entry);
+		if (after !== before) {
+			if (after) waiting.set(task.id, after);
+			else waiting.delete(task.id);
+			dirtyTasks.add(task.id);
+		}
 		flush();
 		send({ type: "transcript", data: { taskId: task.id, entry: wire(entry) } });
 	});
@@ -159,7 +170,7 @@ export async function createHost(repoRoot: string): Promise<Host> {
 			info,
 			messages: structuredClone(chat.messages),
 			running: chat.running,
-			tasks: offload.tasks.list().map((t) => toView(offload, t)),
+			tasks: offload.tasks.list().map((t) => toView(t)),
 			notes: offload.scratchpad.read().map(wireNote),
 		}),
 		subscribe(listener) {
@@ -177,11 +188,11 @@ export async function createHost(repoRoot: string): Promise<Host> {
 		transcript: (id) => offload.tasks.transcript(taskOrThrow(id).id).map(wire),
 		async steer(id, text) {
 			const task = await offload.tasks.steer(taskOrThrow(id).id, text, "user");
-			return toView(offload, task);
+			return toView(task);
 		},
 		async cancel(id) {
 			const task = await offload.tasks.cancel(taskOrThrow(id).id, "user");
-			return toView(offload, task);
+			return toView(task);
 		},
 		writeNote(text, topic) {
 			const { entry, deliveredTo } = offload.scratchpad.write({ kind: "user" }, { text, topic });
@@ -285,7 +296,14 @@ async function mockSetup(): Promise<Setup> {
 
 // --- conversions -------------------------------------------------------------------
 
-function toView(offload: Offload, task: Readonly<Task>): TaskView {
+/** What a task waits for after this transcript entry: a `watch` call starts a wait, its result ends it. */
+export function waitingAfter(current: string | undefined, entry: TranscriptEntry): string | undefined {
+	if (entry.kind === "tool") return entry.name === "watch" ? entry.summary || "a change" : undefined;
+	if (entry.kind === "tool_result" && entry.name === "watch") return undefined;
+	return current;
+}
+
+function viewOf(offload: Offload, task: Readonly<Task>, waiting: string | undefined): TaskView {
 	const wt = task.worktree;
 	return {
 		id: task.id,
@@ -312,6 +330,7 @@ function toView(offload: Offload, task: Readonly<Task>): TaskView {
 			removed: wt.removed,
 		},
 		canContinue: offload.tasks.canContinue(task.id),
+		waiting: task.status === "running" ? waiting : undefined,
 	};
 }
 
