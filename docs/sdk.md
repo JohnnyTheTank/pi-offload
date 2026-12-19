@@ -84,7 +84,7 @@ pi's MCP extension reads `mcp.json` from `getAgentDir()`, the directory in `PI_C
 | `canContinue(id)`                           | Whether `steer` can continue a finished task (its session is loaded or saved).                                       |
 | `idle()`                                    | Resolves when nothing is queued or running.                                                                          |
 | `configure({ maxConcurrent, maxRetained })` | Change limits at runtime.                                                                                            |
-| `shutdown()`                                | Abort everything, dispose all sessions, release worktrees, forget all tasks.                                         |
+| `shutdown()`                                | Lets tasks that just ended save their state (worktree commit, `finished`), then aborts the rest, disposes all sessions, releases worktrees and forgets all tasks. |
 
 `by` is `"user"` (default) or `"agent"`. A `"user"` steer leaves a note for the main agent, and a task cancelled by `"user"` is reported without starting a main-agent turn.
 

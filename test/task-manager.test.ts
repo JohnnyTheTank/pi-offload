@@ -356,6 +356,38 @@ describe("TaskManager", () => {
 		expect(calls).toEqual(["acquire /repo/sub", "afterRun", "release"]);
 	});
 
+	it("shutdown waits for a finishing task, reports it and releases its worktree once", async () => {
+		let commit!: () => void;
+		const committed = new Promise<void>((resolve) => {
+			commit = resolve;
+		});
+		const releases: string[] = [];
+		const info: WorktreeInfo = { repoRoot: "/repo", path: "/wt/t1", branch: "offload/t1-a", base: "abc" };
+		const workspace: WorkspaceProvider = {
+			acquire: async () => ({ cwd: "/wt/t1", info }),
+			afterRun: async (_t, i) => {
+				await committed;
+				return { ...i, commits: 1 };
+			},
+			release: async (i) => {
+				releases.push(i.branch);
+				return { ...i, removed: true };
+			},
+		};
+		const { tasks, session, finished } = setup({ workspace });
+		const task = tasks.start(spec("a", { isolation: "worktree" }));
+		tasks.start(spec("b"));
+		(await session("t1")).finish();
+		expect(task.status).toBe("done");
+		await vi.waitFor(() => expect(task.activity).toBe("saving changes…"));
+
+		const stopping = tasks.shutdown();
+		commit();
+		await stopping;
+		expect(finished.map((t) => [t.id, t.status, t.worktree?.commits])).toEqual([["t1", "done", 1]]);
+		expect(releases).toEqual(["offload/t1-a"]);
+	});
+
 	it("refuses worktree isolation without a workspace provider", () => {
 		const { tasks } = setup();
 		expect(() => tasks.start(spec("a", { isolation: "worktree" }))).toThrow(/not available/);

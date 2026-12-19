@@ -80,6 +80,8 @@ interface Entry {
 	timer?: NodeJS.Timeout;
 	/** Resolves when the last finish (including worktree commit) is complete. */
 	finishing?: Promise<void>;
+	/** Set while the session is disposed and the worktree released. */
+	releasing?: Promise<void>;
 }
 
 export class TaskManager extends EventEmitter<TaskManagerEvents> {
@@ -89,6 +91,8 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 	private readonly transcriptLimit: number;
 	private readonly entries = new Map<string, Entry>();
 	private counter = 0;
+	/** Set during shutdown(): nothing new is launched. */
+	private closing = false;
 
 	constructor(options: TaskManagerOptions) {
 		super();
@@ -284,6 +288,16 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 
 	/** Abort every run, dispose all sessions and forget all tasks. The manager stays usable. */
 	async shutdown(): Promise<void> {
+		this.closing = true;
+		try {
+			// Tasks that already ended finish their bookkeeping first (worktree commit, "finished"),
+			// so their final state is reported and saved instead of being lost.
+			while ([...this.entries.values()].some((e) => e.finishing)) {
+				await Promise.allSettled([...this.entries.values()].map((e) => e.finishing));
+			}
+		} finally {
+			this.closing = false;
+		}
 		const entries = [...this.entries.values()];
 		this.entries.clear();
 		this.counter = 0;
@@ -325,6 +339,7 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 	}
 
 	private pump(): void {
+		if (this.closing) return;
 		for (const entry of this.entries.values()) {
 			if (this.runningCount() >= this.maxConcurrent) return;
 			if (entry.task.status === "queued") this.launch(entry);
@@ -470,10 +485,14 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 			.then(async () => {
 				const workspace = this.options.workspace;
 				if (task.worktree && !task.worktree.removed && workspace) {
+					task.activity = "saving changes…";
+					this.emit("update", task);
 					try {
 						task.worktree = await workspace.afterRun(task, task.worktree);
 					} catch (err) {
 						this.record(entry, { kind: "error", text: `worktree: ${errorText(err)}`, at: Date.now() });
+					} finally {
+						task.activity = undefined;
 					}
 				}
 			})
@@ -496,7 +515,14 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 		await Promise.allSettled(excess.map((e) => this.releaseEntry(e)));
 	}
 
-	private async releaseEntry(entry: Entry): Promise<void> {
+	private releaseEntry(entry: Entry): Promise<void> {
+		entry.releasing ??= this.doRelease(entry).finally(() => {
+			entry.releasing = undefined;
+		});
+		return entry.releasing;
+	}
+
+	private async doRelease(entry: Entry): Promise<void> {
 		const handle = entry.handle;
 		entry.handle = undefined;
 		try {

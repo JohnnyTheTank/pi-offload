@@ -93,11 +93,15 @@ async function until<T>(fn: () => T | undefined, what: string, timeout = TASK_TI
 	}
 	throw new Error(`timed out waiting for ${what}`);
 }
-const settled = (o: Offload, id: string) =>
-	until(() => {
+/** Wait until a task ended and its bookkeeping (worktree commit, "finished") is done. */
+async function settled(o: Offload, id: string): Promise<Task> {
+	const task = await until(() => {
 		const t = o.tasks.get(id);
 		return t && !["queued", "running"].includes(t.status) ? t : undefined;
 	}, `${id} to finish`);
+	await o.tasks.idle(); // the scenario runs one task at a time
+	return task;
+}
 const testsPass = () => {
 	try {
 		execFileSync("node", ["--test"], { cwd, stdio: "pipe" });
@@ -136,6 +140,8 @@ console.log(`main ${mainSpec} · subagents ${subSpec ?? "same"} · ${cwd}`);
 let { offload, session } = await open(SessionManager.create(cwd, sessionsDir));
 let fixId = "";
 
+let steeredWhile = "";
+
 await step("main agent delegates and stays responsive", async () => {
 	check(!testsPass(), "the playground tests should fail before the fix");
 	const t0 = Date.now();
@@ -143,21 +149,25 @@ await step("main agent delegates and stays responsive", async () => {
 	const task = await newTaskAfter(offload, 0, "the fix");
 	fixId = task.id;
 	const turn = Math.round((Date.now() - t0) / 1000);
+	// Steer right away, while the subagent is most likely still working.
+	steeredWhile = offload.tasks.get(fixId)?.status ?? "";
+	await offload.tasks.steer(fixId, "Also add a `@since 0.2.0` tag to the JSDoc comment of every exported function.");
 	await session.prompt("Without delegating: what does topWords do? One sentence.");
 	const answer = session.getLastAssistantText() ?? "";
 	check(answer.length > 10, "no answer to the side question");
-	return `${fixId} started, first turn ${turn}s, answered while ${offload.tasks.get(fixId)?.status}`;
+	return `${fixId} started, first turn ${turn}s, side question answered while ${fixId} was ${offload.tasks.get(fixId)?.status}`;
 });
 
 await step("steering reaches the running subagent", async () => {
-	const t = offload.tasks.get(fixId);
-	check(t, "no fix task");
-	await offload.tasks.steer(fixId, "Also add a one-line JSDoc comment above every exported function.");
 	const done = await settled(offload, fixId);
 	check(done.status === "done", `fix task ${done.status}: ${done.error ?? ""}`);
 	check(testsPass(), "playground tests still fail");
+	const steer = offload.tasks.transcript(fixId).find((e) => e.kind === "steer");
+	check(steer, "no steer in the transcript");
 	const source = fs.readFileSync(path.join(cwd, "src", "textstats.js"), "utf8");
-	return `tests pass; JSDoc blocks: ${(source.match(/\/\*\*/g) ?? []).length}; ${formatCost(done.usage.cost) || "$0"}`;
+	const tags = (source.match(/@since 0\.2\.0/g) ?? []).length;
+	check(tags >= 4, `the steer was not followed: ${tags} @since tags`);
+	return `steered while ${steeredWhile}, ${done.runs} run(s); tests pass; ${tags} @since tags; ${formatCost(done.usage.cost) || "$0"}`;
 });
 
 await step("the result reaches the main agent on its own", async () => {
@@ -232,12 +242,15 @@ await step("tasks survive a restart and continue with context", async () => {
 	({ offload, session } = await open(SessionManager.open(file, sessionsDir)));
 	const restored = offload.tasks.get(fixId);
 	check(restored?.status === "done", `restored fix task is ${restored?.status}`);
+	const worktreeTask = offload.tasks.list().find((t) => t.worktree);
+	check(worktreeTask?.status === "done", `restored worktree task is ${worktreeTask?.status}`);
+	const runsBefore = restored.runs;
+	const testsBefore = fs.readFileSync(path.join(cwd, "test", "textstats.test.js"), "utf8");
 	await offload.tasks.steer(fixId, "Now add a test for empty input to the test file, and make it pass.");
-	const done = await until(() => {
-		const t = offload.tasks.get(fixId);
-		return t && t.runs >= 2 && t.status !== "running" && t.status !== "queued" ? t : undefined;
-	}, "the continuation");
+	await until(() => (offload.tasks.get(fixId)?.runs ?? 0) > runsBefore, "the continuation to start");
+	const done = await settled(offload, fixId);
 	check(done.status === "done", `continuation ${done.status}: ${done.error ?? ""}`);
+	check(fs.readFileSync(path.join(cwd, "test", "textstats.test.js"), "utf8") !== testsBefore, "no test was added");
 	check(testsPass(), "tests fail after the continuation");
 	return `run ${done.runs}`;
 });
