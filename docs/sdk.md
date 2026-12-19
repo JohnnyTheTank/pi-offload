@@ -1,9 +1,10 @@
 # Using pi-offload in an SDK host
 
-pi-offload is a regular pi extension, so it works in any program that runs pi sessions through the SDK. `createOffload()` returns two things:
+pi-offload is a regular pi extension, so it works in any program that runs pi sessions through the SDK. `createOffload()` returns three things:
 
 - `extension`: the extension factory for `DefaultResourceLoader({ extensionFactories })`.
 - `tasks`: a `TaskManager` you can use directly. It has no UI and works without an LLM in between.
+- `scratchpad`: the [scratchpad](scratchpad.md) the subagents, the main agent and the user share. `write(author, { text, topic?, to? })`, `read({ topic?, since?, limit? })`, `unread(reader)`, and an `entry` event with the entry and the tasks it reached.
 
 ```ts
 import { createAgentSession, DefaultResourceLoader, getAgentDir } from "@earendil-works/pi-coding-agent";
@@ -59,6 +60,7 @@ A complete example with a terminal UI is [demo/sdk-host.ts](../demo/sdk-host.ts)
 | Option               | Default     | Meaning                                                                                                                                                          |
 | -------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `extensions`         | config      | `"inherit"`: discover extensions like the pi CLI (settings, packages, extension directories, plus MCP, codemode and tool search). `"none"`: only built-in tools. |
+| `taskExtensions`     | —           | `(task) => InlineExtension[]`: extensions built for one task. pi-offload adds the scratchpad this way. Loaded also with `extensions: "none"`.                    |
 | `extensionFactories` | —           | Inline extensions every subagent gets, e.g. the ones your host gives its main session.                                                                           |
 | `mcp`                | config      | Connect MCP servers in subagents.                                                                                                                                |
 | `contextFiles`       | `true`      | Load `AGENTS.md` and `CLAUDE.md`.                                                                                                                                |
@@ -102,11 +104,12 @@ Events (`tasks.on(name, listener)`):
 
 Other extensions get the same events through `pi.events` (names in `OFFLOAD_EVENTS`):
 
-| `pi.events` name                                                            | Payload                                |
-| --------------------------------------------------------------------------- | -------------------------------------- |
-| `offload:created`, `offload:started`, `offload:updated`, `offload:finished` | a plain-object snapshot of the task    |
-| `offload:steered`                                                           | `{ task, message, by }`                |
-| `offload:usage`                                                             | `{ task: id, provider, model, usage }` |
+| `pi.events` name                                                            | Payload                                                                         |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `offload:created`, `offload:started`, `offload:updated`, `offload:finished` | a plain-object snapshot of the task                                             |
+| `offload:steered`                                                           | `{ task, message, by }`                                                         |
+| `offload:usage`                                                             | `{ task: id, provider, model, usage }`                                          |
+| `offload:note`                                                              | `{ entry, deliveredTo }` (a scratchpad entry and the running tasks that got it) |
 
 ## A task
 

@@ -35,6 +35,8 @@ export interface SubagentOptions {
 	extensions?: "inherit" | "none";
 	/** Inline extensions for every subagent, e.g. the ones an SDK host gives its main session. */
 	extensionFactories?: InlineExtension[];
+	/** Inline extensions built for one task, e.g. pi-offload's scratchpad. Loaded also with `extensions: "none"`. */
+	taskExtensions?: (task: Readonly<Task>) => InlineExtension[];
 	/** Connect MCP servers in subagents. Default true. */
 	mcp?: boolean;
 	/** Load AGENTS.md / CLAUDE.md context files. Default true. */
@@ -97,7 +99,11 @@ export function createSdkSessionFactory(options: SubagentOptions = {}): SessionF
 			agentDir,
 			settingsManager,
 			noExtensions: !inherit,
-			extensionFactories: [...(inherit ? cliBuiltinExtensions() : []), ...(options.extensionFactories ?? [])],
+			extensionFactories: [
+				...(inherit ? cliBuiltinExtensions() : []),
+				...(options.extensionFactories ?? []),
+				...(options.taskExtensions?.(task) ?? []),
+			],
 			additionalExtensionPaths: inherit ? (spec.extensionPaths ?? []) : [],
 			disabledBuiltinExtensions: options.mcp === false ? ["mcp"] : [],
 			extensionsOverride: (base: LoadExtensionsResult) => ({

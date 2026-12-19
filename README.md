@@ -12,6 +12,7 @@
 - **Responsive main agent.** `delegate` returns at once. Results come back on their own as messages, and the main agent summarizes them.
 - **Steer while it works.** Send a running subagent a new instruction, continue a finished one with its full context, or cancel it. Do this through the main agent, with slash commands, or from the task browser.
 - **Subagents have your whole setup.** Each subagent is an in-process pi SDK session (`createAgentSession`) with the same extensions, MCP servers, skills, context files and credentials as the main agent. pi-offload itself is the only extension it leaves out, so subagents cannot delegate further.
+- **Shared scratchpad.** Subagents post interfaces, decisions and questions for each other. Running subagents receive new entries before their next step, so parallel tasks coordinate without the main agent. You and the main agent can read and write it too.
 - **Live task browser.** `/tasks` or <kbd>Alt</kbd>+<kbd>O</kbd> lists every task. Open one to follow its transcript as it happens.
 - **Agents.** Use the built-in `scout` (read-only) and `reviewer` agents, or write your own as markdown files with a model, a tool allowlist, a turn limit and a prompt.
 - **Git worktree isolation.** With `isolation: "worktree"`, a task works on its own branch in a separate checkout. Parallel edits do not collide.
@@ -69,11 +70,12 @@ The main agent calls `delegate`, says that task `t1` started, and ends its turn.
 
 ## Controlling tasks
 
-| Through the main agent       | Directly (no LLM; works while the agent is busy) | In the task browser            |
-| ---------------------------- | ------------------------------------------------ | ------------------------------ |
-| `task_status` list or detail | `/tasks [id]`, `/offload log <id> [n]`           | <kbd>Enter</kbd> opens a task  |
-| `task_steer` redirect        | `/steer <id> <message>`                          | <kbd>s</kbd> steer or continue |
-| `task_cancel`                | `/cancel <id\|all>`                              | <kbd>c</kbd> twice cancels     |
+| Through the main agent       | Directly (no LLM; works while the agent is busy) | In the task browser                         |
+| ---------------------------- | ------------------------------------------------ | ------------------------------------------- |
+| `task_status` list or detail | `/tasks [id]`, `/offload log <id> [n]`           | <kbd>Enter</kbd> opens a task               |
+| `task_steer` redirect        | `/steer <id> <message>`                          | <kbd>s</kbd> steer or continue              |
+| `task_cancel`                | `/cancel <id\|all>`                              | <kbd>c</kbd> twice cancels                  |
+| `scratchpad_write` for all   | `/scratchpad [text]`                             | <kbd>n</kbd> scratchpad, <kbd>w</kbd> write |
 
 What a steer does depends on the task's state:
 
@@ -82,6 +84,16 @@ What a steer does depends on the task's state:
 - **Finished, failed, cancelled or interrupted:** the subagent continues with its full previous context and reports again.
 
 When you steer directly, the main agent gets a short note about it, so it understands the next result.
+
+## Scratchpad
+
+Tasks share a scratchpad for what the others need to know. A subagent that defines an API, renames a function or starts editing a file posts it with `scratchpad_write`, and every running subagent gets the entry before its next model call:
+
+```
+#3 t1 "Build the API" [api]: GET /users returns [{id, name}]. Handler in src/api/users.ts.
+```
+
+A task that starts later sees all unread entries when it begins. Finished tasks are not woken. The main agent sees new entries at the start of its next turn. `/scratchpad <text>` posts a note to all running tasks, and <kbd>n</kbd> in the task browser shows the scratchpad live. Details: [docs/scratchpad.md](docs/scratchpad.md).
 
 ## Subagents have the same capabilities
 
@@ -184,7 +196,7 @@ See [docs/sdk.md](docs/sdk.md) for the options, events and shutdown. A complete 
 
 ## Limitations
 
-- **Shared directory.** Subagents without worktree isolation share the working tree. Two tasks editing the same files at the same time will interfere. The main agent is told to avoid that, or to use worktrees.
+- **Shared directory.** Subagents without worktree isolation share the working tree. Two tasks editing the same files at the same time will interfere. The main agent is told to avoid that, or to use worktrees. The scratchpad helps tasks say which files they edit, but it does not lock anything.
 - **Not a sandbox.** Subagents can do everything your main agent can, including running commands. Worktrees separate git changes, not processes.
 - **Model runtime access.** To share credentials, pi-offload reads the model runtime from `ctx.modelRegistry`. This field is private in pi's types. If a pi release removes it, subagents fall back to the default runtime from your agent directory, and `/offload doctor` reports it. The integration tests fail if this path breaks.
 - **Memory.** Each subagent holds a full pi session in memory, MCP connections included. Finished sessions are released after `maxRetained` tasks and reopened from disk when you continue them.
@@ -194,6 +206,7 @@ See [docs/sdk.md](docs/sdk.md) for the options, events and shutdown. A complete 
 - [Configuration](docs/configuration.md): every setting, files, precedence
 - [Agents](docs/agents.md): built-in agents, writing your own
 - [Worktrees](docs/worktrees.md): isolation, branches, cleanup
+- [Scratchpad](docs/scratchpad.md): how tasks share notes, delivery, limits
 - [SDK hosts](docs/sdk.md): `createOffload`, the `TaskManager` API, events
 - [Architecture](docs/architecture.md): how the pieces fit together
 - [Troubleshooting](docs/troubleshooting.md)

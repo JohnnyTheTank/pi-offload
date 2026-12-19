@@ -4,6 +4,17 @@ All notable changes to pi-offload are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+### Added
+
+- Shared scratchpad. Subagents post notes for each other with `scratchpad_write` and read them with `scratchpad_read`. Running subagents receive new entries before their next model call; tasks that start later see unread entries when they begin; finished tasks are not woken. The main agent sees new entries at the start of its next turn and can write too. Entries survive `/reload` and restarts. See [docs/scratchpad.md](docs/scratchpad.md).
+- `/scratchpad [text]` shows the scratchpad or posts a note to all running tasks. In the task browser, <kbd>n</kbd> opens the scratchpad and <kbd>w</kbd> writes an entry. Received entries show in a task's transcript.
+- Config key `scratchpad`: `"push"` (default), `"pull"` or `"off"`.
+- `offload.scratchpad`, the `offload:note` event, `scratchpadExtension()` and the `taskExtensions` subagent option for SDK hosts.
+
+### Changed
+
+- Agents with a tool allowlist also get `scratchpad_write` and `scratchpad_read`.
+
 ## [0.2.0] - 2026-12-19
 
 The project is now called pi-offload (it was pi-dispatch).

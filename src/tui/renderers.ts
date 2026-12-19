@@ -68,8 +68,10 @@ function resultText(result: ToolResultLike): string {
 		.join("\n");
 }
 
-/** renderCall/renderResult for the four tools, keyed by tool name. */
-export function toolRenderers(name: "delegate" | "task_status" | "task_steer" | "task_cancel") {
+/** renderCall/renderResult for the offload tools, keyed by tool name. */
+export function toolRenderers(
+	name: "delegate" | "task_status" | "task_steer" | "task_cancel" | "scratchpad_write" | "scratchpad_read",
+) {
 	const title = (theme: Theme, label: string, rest: string) =>
 		`${theme.fg("toolTitle", theme.bold(label))}${rest ? ` ${theme.fg("muted", rest)}` : ""}`;
 	return {
@@ -86,12 +88,24 @@ export function toolRenderers(name: "delegate" | "task_status" | "task_steer" | 
 					return new Text(title(theme, "steer", `${args.id ?? ""}: ${oneLine(String(args.message ?? ""), 60)}`), 0, 0);
 				case "task_cancel":
 					return new Text(title(theme, "cancel", String(args.id ?? "")), 0, 0);
+				case "scratchpad_write": {
+					const to = Array.isArray(args.to) && args.to.length ? `→ ${args.to.join(", ")} ` : "";
+					const topic = typeof args.topic === "string" && args.topic ? `[${args.topic}] ` : "";
+					return new Text(title(theme, "scratchpad", `${to}${topic}${oneLine(String(args.text ?? ""), 70)}`), 0, 0);
+				}
+				case "scratchpad_read": {
+					const filter = [args.topic ? `topic ${args.topic}` : "", args.since ? `since #${args.since}` : ""]
+						.filter(Boolean)
+						.join(", ");
+					return new Text(title(theme, "scratchpad read", filter), 0, 0);
+				}
 			}
 		},
 		renderResult(result: ToolResultLike, options: { expanded: boolean }, theme: Theme) {
 			const text = resultText(result);
 			const lines = text.split("\n");
-			const shown = options.expanded || name !== "task_status" ? lines : lines.slice(0, 6);
+			const collapsible = name === "task_status" || name === "scratchpad_read";
+			const shown = options.expanded || !collapsible ? lines : lines.slice(0, 6);
 			const more = lines.length - shown.length;
 			const body = shown.map((l) => theme.fg("toolOutput", l)).join("\n");
 			return new Text(more > 0 ? `${body}\n${theme.fg("dim", `… ${more} more lines`)}` : body, 0, 0);

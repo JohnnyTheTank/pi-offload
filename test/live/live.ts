@@ -227,6 +227,50 @@ await step("a worktree task leaves a branch", async () => {
 	return branch;
 });
 
+await step("two parallel tasks coordinate through the scratchpad", async () => {
+	const name = `wordLengthMedian${Math.random().toString(36).slice(2, 7)}`;
+	const before = offload.tasks.list().length;
+	await session.prompt(
+		[
+			"Start these two background tasks at the same time (two delegate calls in this turn, no isolation), then stop:",
+			"1. Title 'helper'. Task: create src/median.js that exports one function returning the median word length of a string. " +
+				"Another task decides the function's name and posts it on the scratchpad. Use exactly that name. If it is not there yet, " +
+				"run `sleep 5` and check again with scratchpad_read, up to 12 times. Do not choose a name yourself.",
+			`2. Title 'naming'. Task: post on the scratchpad, topic "naming", that the median word length function must be named ${name}. Then reply "posted".`,
+		].join("\n"),
+	);
+	const helper = await until(
+		() =>
+			offload.tasks
+				.list()
+				.slice(before)
+				.find((t) => t.title.toLowerCase().includes("helper")),
+		"the helper task",
+		120_000,
+	);
+	const naming = await until(
+		() =>
+			offload.tasks
+				.list()
+				.slice(before)
+				.find((t) => t.title.toLowerCase().includes("naming")),
+		"the naming task",
+		120_000,
+	);
+	for (const id of [naming.id, helper.id]) {
+		const done = await settled(offload, id);
+		check(done.status === "done", `${id} ${done.status}: ${done.error ?? ""}`);
+	}
+	const note = offload.scratchpad.read({ topic: "naming" }).find((e) => e.text.includes(name));
+	check(note, "the naming task did not post the name");
+	const file = path.join(cwd, "src", "median.js");
+	check(fs.existsSync(file), "src/median.js missing");
+	check(fs.readFileSync(file, "utf8").includes(name), `src/median.js does not use ${name}`);
+	const received = offload.tasks.transcript(helper.id).some((e) => e.kind === "note" && e.text.includes(name));
+	const read = offload.tasks.transcript(helper.id).some((e) => e.kind === "tool" && e.name === "scratchpad_read");
+	return `${name} via ${received ? "delivery" : read ? "scratchpad_read" : "?"}`;
+});
+
 await step("subagent usage is counted in the main session", async () => {
 	const usage = session.sessionManager.getEntries().filter((e) => e.type === "usage" && e.kind === "subagent");
 	check(usage.length > 0, "no subagent usage entries");

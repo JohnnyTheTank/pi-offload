@@ -19,6 +19,7 @@ export interface DoctorInput {
 	model: { label?: string; error?: string };
 	extensionPaths: string[];
 	sessionDir?: string;
+	scratchpad?: { mode: "push" | "pull" | "off"; entries: number };
 }
 
 const ok = (text: string) => `  ✓ ${text}`;
@@ -104,6 +105,19 @@ export async function doctorReport(input: DoctorInput): Promise<string> {
 	}
 
 	const tasks = input.tasks.list();
+	if (input.scratchpad) {
+		const { mode, entries } = input.scratchpad;
+		const how =
+			mode === "push"
+				? "new entries reach running subagents before their next step"
+				: mode === "pull"
+					? "subagents see entries when a run starts and with scratchpad_read"
+					: "turned off";
+		lines.push("", "Scratchpad");
+		lines.push(mode === "off" ? info(how) : ok(`${mode}: ${how}`));
+		if (mode !== "off") lines.push(info(`${entries} entr${entries === 1 ? "y" : "ies"} in this session`));
+	}
+
 	lines.push("", "Tasks");
 	lines.push(
 		info(`${tasks.length} total, ${input.tasks.active().length} active, limit ${input.tasks.maxConcurrent} at once`),

@@ -3,14 +3,17 @@
  * agent is streaming.
  */
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { formatTaskList, oneLine, taskDetail } from "../core/format.ts";
+import { formatNote, formatTaskList, oneLine, taskDetail } from "../core/format.ts";
+import type { Scratchpad } from "../core/scratchpad.ts";
 import { isActive, type TaskManager } from "../core/task-manager.ts";
 import { transcriptTail } from "./tools.ts";
 
 export interface CommandDeps {
 	tasks: TaskManager;
-	/** Opens the task browser in the TUI. Returns false where there is no TUI. */
-	openBrowser: (ctx: ExtensionCommandContext, id?: string) => Promise<boolean>;
+	/** Opens the task browser in the TUI (on a task, or on the scratchpad). Returns false where there is no TUI. */
+	openBrowser: (ctx: ExtensionCommandContext, open?: { id?: string; notes?: boolean }) => Promise<boolean>;
+	/** The shared scratchpad, or undefined when it is turned off. */
+	scratchpad: () => Scratchpad | undefined;
 	doctor: (ctx: ExtensionCommandContext) => Promise<string>;
 	configText: () => string;
 	agentsText: () => string;
@@ -50,7 +53,7 @@ export function registerCommands(pi: ExtensionAPI, deps: CommandDeps): void {
 		getArgumentCompletions: idCompletions("all"),
 		handler: async (args, ctx) => {
 			const id = args.trim();
-			if (await deps.openBrowser(ctx, id || undefined)) return;
+			if (await deps.openBrowser(ctx, { id: id || undefined })) return;
 			if (!id) return show(ctx, formatTaskList(tasks.list()));
 			const task = tasks.get(id);
 			if (!task) return show(ctx, `Unknown task "${id}"`, "error");
@@ -89,6 +92,29 @@ export function registerCommands(pi: ExtensionAPI, deps: CommandDeps): void {
 				}
 				const task = await tasks.cancel(id, "user");
 				show(ctx, `${task.id}: ${task.status}`);
+			} catch (err) {
+				show(ctx, (err as Error).message, "error");
+			}
+		},
+	});
+
+	pi.registerCommand("scratchpad", {
+		description: "Show the scratchpad the background tasks share, or write to it: /scratchpad [text]",
+		handler: async (args, ctx) => {
+			const pad = deps.scratchpad();
+			if (!pad) return show(ctx, 'The scratchpad is turned off (config "scratchpad": "off").', "warning");
+			const text = args.trim();
+			if (!text) {
+				if (await deps.openBrowser(ctx, { notes: true })) return;
+				const entries = pad.read({ limit: 50 });
+				return show(ctx, entries.length ? entries.map(formatNote).join("\n") : "The scratchpad is empty.");
+			}
+			try {
+				const { entry, deliveredTo } = pad.write({ kind: "user" }, { text });
+				show(
+					ctx,
+					`#${entry.seq} saved${deliveredTo.length ? `; delivered to ${deliveredTo.join(", ")}` : "; no task is running, they see it when they start"}`,
+				);
 			} catch (err) {
 				show(ctx, (err as Error).message, "error");
 			}

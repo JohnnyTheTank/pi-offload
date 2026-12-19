@@ -30,6 +30,12 @@ export const ConfigSchema = Type.Object({
 		}),
 	),
 	mcp: Type.Optional(Type.Boolean({ description: "Connect MCP servers in subagents." })),
+	scratchpad: Type.Optional(
+		Type.Union([Type.Literal("push"), Type.Literal("pull"), Type.Literal("off")], {
+			description:
+				'Shared scratchpad for subagents, main agent and user. "push": running subagents get new entries before their next step. "pull": only at the start of a run and on request. "off": no scratchpad tools.',
+		}),
+	),
 	delegationPrompt: Type.Optional(Type.Boolean({ description: "Add the delegation rules to the main prompt." })),
 	widget: Type.Optional(Type.Boolean({ description: "Show running tasks above the editor." })),
 	shortcut: Type.Optional(Type.String({ description: 'Key that opens the task browser; "" disables it.' })),
@@ -53,6 +59,7 @@ export const DEFAULT_CONFIG: OffloadConfig = {
 	sessionRetentionDays: 30,
 	extensions: "inherit",
 	mcp: true,
+	scratchpad: "push",
 	delegationPrompt: true,
 	widget: true,
 	shortcut: "alt+o",

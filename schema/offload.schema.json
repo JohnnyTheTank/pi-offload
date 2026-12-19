@@ -76,6 +76,23 @@
 			"type": "boolean",
 			"description": "Connect MCP servers in subagents."
 		},
+		"scratchpad": {
+			"anyOf": [
+				{
+					"type": "string",
+					"const": "push"
+				},
+				{
+					"type": "string",
+					"const": "pull"
+				},
+				{
+					"type": "string",
+					"const": "off"
+				}
+			],
+			"description": "Shared scratchpad for subagents, main agent and user. \"push\": running subagents get new entries before their next step. \"pull\": only at the start of a run and on request. \"off\": no scratchpad tools."
+		},
 		"delegationPrompt": {
 			"type": "boolean",
 			"description": "Add the delegation rules to the main prompt."

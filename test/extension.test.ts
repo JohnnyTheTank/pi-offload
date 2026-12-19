@@ -188,7 +188,7 @@ describe("pi-offload extension", () => {
 			/^TOOL Task t1 started with agent docs/,
 		);
 		await done("t1");
-		expect(subTools["write the docs"]?.sort()).toEqual(["read", "write"]);
+		expect(subTools["write the docs"]?.sort()).toEqual(["read", "scratchpad_read", "scratchpad_write", "write"]);
 		expect(await call("delegate", { title: "x", task: "y", agent: "nope" })).toContain('Unknown agent "nope"');
 	});
 
@@ -247,6 +247,8 @@ describe("pi-offload extension", () => {
 			await vi.waitFor(() => expect(offload.tasks.get("t1")?.status).toBe("running"), WAIT);
 			expect(await out("/tasks t1")).toContain("t1: Slow");
 			expect(await out("/steer t1 use tabs")).toBe("t1: steered");
+			expect(await out("/scratchpad Use tabs, not spaces")).toBe("#1 saved; delivered to t1");
+			expect(await out("/scratchpad")).toBe("#1 user: Use tabs, not spaces");
 			expect(await out("/steer t1")).toContain("Usage");
 			expect(await out("/offload log t1")).toContain("[steer] use tabs");
 			expect(await out("/offload agents")).toContain("- scout:");
@@ -255,6 +257,8 @@ describe("pi-offload extension", () => {
 			expect(doctor).toContain("pi-offload doctor");
 			expect(doctor).toContain("default subagent model: faux/brain");
 			expect(doctor).toContain("subagents share the main session's credentials");
+			expect(doctor).toContain("push: new entries reach running subagents");
+			expect(doctor).toContain("1 entry in this session");
 			expect(await out("/offload nope")).toContain("Usage");
 			expect(await out("/cancel all")).toBe("Cancelled t1");
 			expect(await out("/cancel t7")).toContain('Unknown task "t7"');

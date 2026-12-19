@@ -12,6 +12,8 @@ import type { Task, TranscriptEntry } from "./types.ts";
 
 /** Custom session entry type that stores task records in the main session. */
 export const TASK_ENTRY_TYPE = "offload-task";
+/** Custom entries in the main session holding scratchpad entries. */
+export const SCRATCHPAD_ENTRY_TYPE = "offload-scratchpad-entry";
 
 export function offloadDir(agentDir: string): string {
 	return path.join(agentDir, "offload");
@@ -75,6 +77,13 @@ export function loadTranscript(sessionFile: string): TranscriptEntry[] {
 	const out: TranscriptEntry[] = [];
 	let first = true;
 	for (const entry of entries) {
+		if (entry.type === "custom_message" && entry.customType === "offload-scratchpad") {
+			const at = Date.parse(entry.timestamp);
+			for (const line of textOf(entry.content).split("\n")) {
+				if (/^#\d+ /.test(line)) out.push({ kind: "note", text: line, at });
+			}
+			continue;
+		}
 		if (entry.type !== "message") continue;
 		const msg = entry.message as LooseMessage;
 		const at = msg.timestamp ?? Date.parse(entry.timestamp);

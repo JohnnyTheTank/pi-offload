@@ -30,9 +30,26 @@ export {
 	type OffloadConfig,
 	validateConfig,
 } from "./core/config.ts";
-export { formatCost, formatTaskList, formatTokens, resultMessage, taskDetail, taskLine } from "./core/format.ts";
+export {
+	formatCost,
+	formatNote,
+	formatTaskList,
+	formatTokens,
+	notesDigest,
+	resultMessage,
+	taskDetail,
+	taskLine,
+} from "./core/format.ts";
 export { parseModelSpec, resolveModelSpec, THINKING_LEVELS } from "./core/model-spec.ts";
 export { DELEGATION_PROMPT, SUBAGENT_PROMPT } from "./core/prompts.ts";
+export {
+	Scratchpad,
+	ScratchpadError,
+	type ScratchpadEvents,
+	type ScratchpadFilter,
+	type ScratchpadSubscriber,
+	type ScratchpadWrite,
+} from "./core/scratchpad.ts";
 export {
 	isActive,
 	TaskError,
@@ -44,6 +61,8 @@ export {
 export type {
 	Actor,
 	Isolation,
+	ScratchpadAuthor,
+	ScratchpadEntry,
 	SessionFactory,
 	SubagentEvent,
 	SubagentHandle,
@@ -58,6 +77,12 @@ export type {
 	WorktreeInfo,
 } from "./core/types.ts";
 export { createGitWorkspace, type GitWorkspaceOptions } from "./core/worktree.ts";
+export {
+	SCRATCHPAD_TOOLS,
+	type ScratchpadExtensionOptions,
+	type ScratchpadPeer,
+	scratchpadExtension,
+} from "./extension/scratchpad.ts";
 export { createOffload, OFFLOAD_EVENTS, type Offload, type OffloadOptions } from "./offload.ts";
 
 /** One offload instance per pi session. */

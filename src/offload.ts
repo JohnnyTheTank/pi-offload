@@ -12,20 +12,31 @@ import type {
 	ExtensionFactory,
 	ExtensionUIContext,
 	ModelRuntime,
+	Theme,
 } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import type { TUI } from "@earendil-works/pi-tui";
 import { type AgentCatalog, type AgentDefinition, discoverAgents, findAgent, formatAgentList } from "./core/agents.ts";
 import { createSdkSessionFactory, type SubagentOptions } from "./core/child-session.ts";
 import { cliCapabilityFlags, runtimeOf, temporaryExtensionPaths } from "./core/compat.ts";
 import { DEFAULT_CONFIG, type LoadedConfig, loadConfig, type OffloadConfig } from "./core/config.ts";
-import { resultMessage, taskLine } from "./core/format.ts";
+import { formatNote, resultMessage, taskLine } from "./core/format.ts";
 import { parseModelSpec, resolveModelSpec } from "./core/model-spec.ts";
 import { DELEGATION_PROMPT } from "./core/prompts.ts";
-import { cleanupOldSessions, loadTranscript, sessionDirFor, TASK_ENTRY_TYPE, writeResultFile } from "./core/store.ts";
+import { Scratchpad } from "./core/scratchpad.ts";
+import {
+	cleanupOldSessions,
+	loadTranscript,
+	SCRATCHPAD_ENTRY_TYPE,
+	sessionDirFor,
+	TASK_ENTRY_TYPE,
+	writeResultFile,
+} from "./core/store.ts";
 import { TaskManager, toRecord } from "./core/task-manager.ts";
 import type {
 	Actor,
 	AnyModel,
+	ScratchpadEntry,
 	SessionFactory,
 	Task,
 	TaskSpec,
@@ -36,6 +47,7 @@ import type {
 import { createGitWorkspace } from "./core/worktree.ts";
 import { registerCommands } from "./extension/commands.ts";
 import { configReport, doctorReport } from "./extension/doctor.ts";
+import { SCRATCHPAD_MESSAGE, SCRATCHPAD_TOOLS, scratchpadExtension } from "./extension/scratchpad.ts";
 import { type DelegateInput, registerTools } from "./extension/tools.ts";
 import { createSubagentUi, DialogQueue } from "./extension/ui-proxy.ts";
 import { TaskBrowser } from "./tui/browser.ts";
@@ -76,6 +88,8 @@ export interface Offload {
 	extension: ExtensionFactory;
 	/** Direct access for SDK hosts: start, steer, cancel, list, transcript, events. */
 	tasks: TaskManager;
+	/** The scratchpad the subagents, the main agent and the user share. */
+	scratchpad: Scratchpad;
 }
 
 /** Events emitted on `pi.events` (payloads are snapshots). */
@@ -86,6 +100,7 @@ export const OFFLOAD_EVENTS = {
 	steered: "offload:steered",
 	finished: "offload:finished",
 	usage: "offload:usage",
+	note: "offload:note",
 } as const;
 
 const SUBAGENT_MODEL_FLAG = "subagent-model";
@@ -97,6 +112,9 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 	let parentUi: ExtensionUIContext | undefined;
 	const dialogs = new DialogQueue();
 	const workspace = options.workspace === false ? undefined : (options.workspace ?? createGitWorkspace());
+	const pad = new Scratchpad();
+	// Assigned below; the subagent factory only runs once the manager exists.
+	let tasks!: TaskManager;
 
 	const cli = cliCapabilityFlags();
 	const sdkFactory = () =>
@@ -108,11 +126,33 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 			contextFiles: !cli.noContextFiles,
 			uiContext: (task) => (parentUi ? createSubagentUi(task, () => parentUi, dialogs) : undefined),
 			...options.subagent,
+			taskExtensions: (task) => [
+				...(options.subagent?.taskExtensions?.(task) ?? []),
+				...(loaded.config.scratchpad === "off"
+					? []
+					: [
+							{
+								name: "offload-scratchpad",
+								factory: scratchpadExtension(
+									pad,
+									{ kind: "task", id: task.id, title: task.title },
+									{
+										push: loaded.config.scratchpad === "push",
+										peers: () =>
+											tasks.active().map((t) => ({ id: t.id, title: t.title, status: t.status, activity: t.activity })),
+										onDelivered: (entries) => {
+											for (const e of entries) tasks.annotate(task.id, { kind: "note", text: formatNote(e) });
+										},
+									},
+								),
+							},
+						]),
+			],
 		});
 	// Built per session, so config loaded at session_start applies.
 	const createSession: SessionFactory = options.createSession ?? ((task, spec, emit) => sdkFactory()(task, spec, emit));
 
-	const tasks = new TaskManager({
+	tasks = new TaskManager({
 		createSession,
 		workspace,
 		maxConcurrent: loaded.config.maxConcurrent,
@@ -175,7 +215,9 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 				model: ctx.model,
 				thinkingLevel: (options.thinkingLevel ?? ctx.thinkingLevel) as ThinkingLevel | undefined,
 				modelRuntime: options.modelRuntime ?? runtimeOf(ctx),
-				tools: agent.tools,
+				// The SDK's `tools` is a strict allowlist: keep the scratchpad reachable for restricted agents.
+				tools:
+					agent.tools && c.scratchpad !== "off" ? [...new Set([...agent.tools, ...SCRATCHPAD_TOOLS])] : agent.tools,
 				systemPrompt: agent.systemPrompt,
 				promptMode: agent.promptMode,
 				maxTurns: agent.maxTurns ?? c.maxTurns,
@@ -223,10 +265,17 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 			resultMax: () => config().resultMaxChars,
 		});
 		registerMessageRenderers(pi);
+		scratchpadExtension(pad, { kind: "main" }, { enabled: () => config().scratchpad !== "off" })(pi);
 
-		const openBrowser = async (ctx: ExtensionContext, id?: string): Promise<boolean> => {
+		const notesPad = () => (config().scratchpad === "off" ? undefined : pad);
+		const openBrowser = async (
+			ctx: ExtensionContext,
+			open: { id?: string; notes?: boolean } = {},
+		): Promise<boolean> => {
 			if (ctx.mode !== "tui" || !ctx.hasUI) return false;
-			await ctx.ui.custom<void>((tui, theme, _kb, done) => new TaskBrowser(tasks, tui, theme, () => done(), id), {
+			const browser = (tui: TUI, theme: Theme, done: () => void) =>
+				new TaskBrowser(tasks, tui, theme, done, open.id, notesPad(), open.notes);
+			await ctx.ui.custom<void>((tui, theme, _kb, done) => browser(tui, theme, () => done()), {
 				overlay: true,
 				overlayOptions: { width: "90%", maxHeight: "90%", anchor: "center" },
 			});
@@ -256,13 +305,15 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 				model,
 				extensionPaths: config().extensions === "inherit" ? extensionPaths() : [],
 				sessionDir,
+				scratchpad: { mode: config().scratchpad, entries: pad.size },
 			});
 		};
 
 		if (options.commands !== false) {
 			registerCommands(pi, {
 				tasks,
-				openBrowser: (ctx: ExtensionCommandContext, id) => openBrowser(ctx, id),
+				openBrowser: (ctx: ExtensionCommandContext, open) => openBrowser(ctx, open),
+				scratchpad: notesPad,
 				doctor,
 				configText: () => configReport(loaded),
 				agentsText: () => formatAgentList(agents.agents) || "No agents.",
@@ -297,6 +348,8 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 		const persist = (task: Task) => {
 			try {
 				const record = toRecord(task);
+				const seen = pad.seen(task.id);
+				if (seen) record.notesSeen = seen;
 				const max = config().resultMaxChars;
 				if (record.resultText && record.resultText.length > max) record.resultText = record.resultText.slice(0, max);
 				pi.appendEntry(TASK_ENTRY_TYPE, record);
@@ -375,6 +428,11 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 				}),
 			);
 		};
+		const onNote = (entry: ScratchpadEntry, deliveredTo: string[]) => {
+			safe(() => pi.appendEntry(SCRATCHPAD_ENTRY_TYPE, entry));
+			emit(OFFLOAD_EVENTS.note, { entry, deliveredTo });
+		};
+		pad.on("entry", onNote);
 		tasks.on("created", onCreated);
 		tasks.on("started", onStarted);
 		tasks.on("update", onUpdate);
@@ -397,13 +455,27 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 			parentUi = ctx.hasUI ? ctx.ui : undefined;
 			sessionDir = config().persistSessions ? sessionDirFor(agentDir, ctx.sessionManager.getSessionId()) : undefined;
 
-			// Tasks of this session from before a reload or restart.
+			// Tasks and scratchpad entries of this session from before a reload or restart.
 			const latest = new Map<string, Task>();
+			const notes: ScratchpadEntry[] = [];
+			let mainSeen = 0;
 			for (const entry of ctx.sessionManager.getEntries()) {
 				if (entry.type === "custom" && entry.customType === TASK_ENTRY_TYPE && entry.data) {
 					const record = entry.data as Task;
 					if (record.id) latest.set(record.id, record);
+				} else if (entry.type === "custom" && entry.customType === SCRATCHPAD_ENTRY_TYPE && entry.data) {
+					notes.push(entry.data as ScratchpadEntry);
+				} else if (entry.type === "custom_message" && entry.customType === SCRATCHPAD_MESSAGE) {
+					const seqs = (entry.details as { seqs?: number[] } | undefined)?.seqs ?? [];
+					mainSeen = Math.max(mainSeen, ...seqs);
 				}
+			}
+			const cursors: Record<string, number> = { main: mainSeen };
+			for (const t of latest.values()) if (t.notesSeen) cursors[t.id] = t.notesSeen;
+			pad.restore(notes, cursors);
+			if (config().scratchpad === "off") {
+				const off = new Set<string>(SCRATCHPAD_TOOLS);
+				pi.setActiveTools(pi.getActiveTools().filter((name) => !off.has(name)));
 			}
 			const wasActive = [...latest.values()].filter((t) => t.status === "queued" || t.status === "running");
 			const restored = tasks.restore([...latest.values()], specForRestored(ctx));
@@ -459,11 +531,13 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 			tasks.off("finished", onFinished);
 			tasks.off("steered", onSteered);
 			tasks.off("usage", onUsage);
+			pad.off("entry", onNote);
 			await tasks.shutdown();
+			pad.clear();
 		});
 	};
 
-	return { extension, tasks };
+	return { extension, tasks, scratchpad: pad };
 }
 
 function initialConfig(options: OffloadOptions, agentDir: string): LoadedConfig {

@@ -10,7 +10,8 @@ You are the dispatcher. Your job is to stay responsive to the user while subagen
 - A subagent starts with no knowledge of this conversation: write the task self-contained (goal, relevant files, constraints, what "done" means, what to report back). It has the same tools, extensions and MCP servers as you.
 - Results arrive on their own as "offload-result" messages. Then summarize them for the user and decide on next steps.
 - When the user wants to change or stop running work, use \`task_steer\` or \`task_cancel\`. \`task_steer\` on a finished task continues it with its full context.
-- Do not start parallel tasks that edit the same files, unless they use \`isolation: "worktree"\`.`;
+- Do not start parallel tasks that edit the same files, unless they use \`isolation: "worktree"\`.
+- Subagents share a scratchpad (\`scratchpad_write\`, \`scratchpad_read\`) to coordinate without you: interfaces, decisions, who edits which file. You can write there too, e.g. conventions all running tasks must follow; you see new entries at the start of your turns.`;
 
 /** Appended to every subagent's system prompt (unless an agent definition replaces it). */
 export const SUBAGENT_PROMPT = `## You are a background subagent

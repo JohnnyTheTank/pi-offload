@@ -1,8 +1,9 @@
 /**
  * Task browser: an overlay that lists tasks and shows a task's live transcript.
  *
- * List:       ↑↓ select · enter open · s steer · c cancel · esc close
+ * List:       ↑↓ select · enter open · s steer · c cancel · n scratchpad · esc close
  * Transcript: ↑↓ pgup pgdn scroll · end follow · s steer · c cancel · esc back
+ * Scratchpad: ↑↓ pgup pgdn scroll · w write · esc back
  */
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import {
@@ -16,12 +17,22 @@ import {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
-import { elapsed, formatCost, formatTokens, oneLine, statusIcon, usageLine } from "../core/format.ts";
+import {
+	elapsed,
+	formatCost,
+	formatDuration,
+	formatTokens,
+	noteAuthor,
+	oneLine,
+	statusIcon,
+	usageLine,
+} from "../core/format.ts";
+import type { Scratchpad } from "../core/scratchpad.ts";
 import { isActive, type TaskManager } from "../core/task-manager.ts";
 import type { Task, TranscriptEntry } from "../core/types.ts";
 import { statusColor } from "./renderers.ts";
 
-type View = { kind: "list" } | { kind: "detail"; id: string };
+type View = { kind: "list" } | { kind: "detail"; id: string } | { kind: "notes" };
 
 /** Renders transcript entries as styled, wrapped lines. Exported for tests. */
 export function transcriptLines(entries: readonly TranscriptEntry[], width: number, theme: Theme): string[] {
@@ -58,6 +69,9 @@ export function transcriptLines(entries: readonly TranscriptEntry[], width: numb
 			case "info":
 				push(e.text, (s) => theme.fg("dim", s), "· ");
 				break;
+			case "note":
+				push(e.text, (s) => theme.fg("accent", s), "✉ ");
+				break;
 			case "error":
 				push(e.text, (s) => theme.fg("error", s), "! ");
 				break;
@@ -74,7 +88,7 @@ export class TaskBrowser implements Component, Focusable {
 	private selected = 0;
 	/** Lines scrolled up from the bottom of the transcript; 0 follows new output. */
 	private scroll = 0;
-	private input?: { text: string; cursor: number };
+	private input?: { text: string; cursor: number; mode: "steer" | "note" };
 	private flash?: { text: string; until: number };
 	private confirmCancel?: { id: string; until: number };
 	private readonly timer: NodeJS.Timeout;
@@ -86,8 +100,11 @@ export class TaskBrowser implements Component, Focusable {
 		private readonly theme: Theme,
 		private readonly done: () => void,
 		openId?: string,
+		private readonly pad?: Scratchpad,
+		openNotes = false,
 	) {
 		if (openId && tasks.get(openId)) this.view = { kind: "detail", id: tasks.get(openId)!.id };
+		else if (openNotes && pad) this.view = { kind: "notes" };
 		const list = tasks.list();
 		this.selected = Math.max(
 			0,
@@ -95,6 +112,7 @@ export class TaskBrowser implements Component, Focusable {
 		);
 		tasks.on("update", this.onChange);
 		tasks.on("transcript", this.onChange);
+		pad?.on("entry", this.onChange);
 		this.timer = setInterval(this.onChange, 1000);
 		this.timer.unref?.();
 	}
@@ -107,6 +125,7 @@ export class TaskBrowser implements Component, Focusable {
 		clearInterval(this.timer);
 		this.tasks.off("update", this.onChange);
 		this.tasks.off("transcript", this.onChange);
+		this.pad?.off("entry", this.onChange);
 	}
 
 	private current(): Task | undefined {
@@ -123,9 +142,9 @@ export class TaskBrowser implements Component, Focusable {
 			this.handleTextInput(data);
 			return;
 		}
-		const task = this.current();
+		const task = this.view.kind === "notes" ? undefined : this.current();
 		if (matchesKey(data, "escape") || data === "q") {
-			if (this.view.kind === "detail") {
+			if (this.view.kind !== "list") {
 				this.view = { kind: "list" };
 				this.scroll = 0;
 			} else {
@@ -135,7 +154,12 @@ export class TaskBrowser implements Component, Focusable {
 		} else if (data === "s" && task) {
 			if (!isActive(task.status) && !this.tasks.canContinue(task.id)) {
 				this.say(`${task.id} cannot be continued (session not saved)`);
-			} else this.input = { text: "", cursor: 0 };
+			} else this.input = { text: "", cursor: 0, mode: "steer" };
+		} else if (data === "n" && this.pad && this.view.kind !== "notes") {
+			this.view = { kind: "notes" };
+			this.scroll = 0;
+		} else if (data === "w" && this.pad && this.view.kind === "notes") {
+			this.input = { text: "", cursor: 0, mode: "note" };
 		} else if (data === "c" && task) {
 			if (!isActive(task.status)) this.say(`${task.id} is not running`);
 			else if (this.confirmCancel?.id === task.id && this.confirmCancel.until > Date.now()) {
@@ -174,7 +198,15 @@ export class TaskBrowser implements Component, Focusable {
 		else if (matchesKey(data, "return")) {
 			const text = input.text.trim();
 			this.input = undefined;
-			if (text && task) {
+			if (text && input.mode === "note" && this.pad) {
+				try {
+					const { entry, deliveredTo } = this.pad.write({ kind: "user" }, { text });
+					this.say(`#${entry.seq} saved${deliveredTo.length ? `, delivered to ${deliveredTo.join(", ")}` : ""}`);
+				} catch (err) {
+					this.say((err as Error).message);
+				}
+				this.scroll = 0;
+			} else if (text && task) {
 				this.tasks
 					.steer(task.id, text, "user")
 					.then(() => this.say(`sent to ${task.id}`))
@@ -226,7 +258,12 @@ export class TaskBrowser implements Component, Focusable {
 		const bottom = th.fg("border", `╰${"─".repeat(w - 2)}╯`);
 
 		const lines: string[] = [];
-		const body = this.view.kind === "list" ? this.renderList(inner) : this.renderDetail(inner);
+		const body =
+			this.view.kind === "list"
+				? this.renderList(inner)
+				: this.view.kind === "notes"
+					? this.renderNotes(inner)
+					: this.renderDetail(inner);
 		const active = this.tasks.active();
 		const running = active.filter((t) => t.status === "running").length;
 		const summary = `${running} running${active.length - running ? ` · ${active.length - running} queued` : ""}`;
@@ -242,7 +279,10 @@ export class TaskBrowser implements Component, Focusable {
 		const th = this.theme;
 		if (this.input) {
 			const task = this.current();
-			const label = th.fg("warning", `${task && !isActive(task.status) ? "continue" : "steer"} ${task?.id ?? ""} › `);
+			const label =
+				this.input.mode === "note"
+					? th.fg("accent", "note for all tasks › ")
+					: th.fg("warning", `${task && !isActive(task.status) ? "continue" : "steer"} ${task?.id ?? ""} › `);
 			const before = this.input.text.slice(0, this.input.cursor);
 			const after = this.input.text.slice(this.input.cursor);
 			const cursor = this.focused ? CURSOR_MARKER : "";
@@ -250,10 +290,13 @@ export class TaskBrowser implements Component, Focusable {
 			return truncateToWidth(`${text}  ${th.fg("dim", "enter send · esc cancel")}`, width);
 		}
 		if (this.flash && this.flash.until > Date.now()) return th.fg("warning", this.flash.text);
+		const notes = this.pad ? " · n scratchpad" : "";
 		const keys =
 			this.view.kind === "list"
-				? "↑↓ select · enter open · s steer/continue · c cancel · esc close"
-				: "↑↓ pgup pgdn scroll · end follow · s steer/continue · c cancel · esc back";
+				? `↑↓ select · enter open · s steer/continue · c cancel${notes} · esc close`
+				: this.view.kind === "notes"
+					? "↑↓ pgup pgdn scroll · end follow · w write · esc back"
+					: "↑↓ pgup pgdn scroll · end follow · s steer/continue · c cancel · esc back";
 		return th.fg("dim", keys);
 	}
 
@@ -329,5 +372,32 @@ export class TaskBrowser implements Component, Focusable {
 		const lines = [...header, ...shown];
 		if (this.scroll > 0) lines.push(th.fg("dim", `↓ ${this.scroll} more lines (end to follow)`));
 		return { title: `${task.id} · ${oneLine(task.title, 50)}`, lines };
+	}
+
+	private renderNotes(width: number): { title: string; lines: string[] } {
+		const th = this.theme;
+		const entries = this.pad?.read() ?? [];
+		const now = Date.now();
+		const all: string[] = [];
+		if (!entries.length) {
+			all.push(
+				"",
+				th.fg("dim", "No entries yet. Subagents share notes here with scratchpad_write; press w to write one."),
+			);
+		}
+		for (const e of entries) {
+			const to = e.to?.length ? th.fg("muted", ` → ${e.to.join(", ")}`) : "";
+			const topic = e.topic ? th.fg("muted", ` [${e.topic}]`) : "";
+			const age = th.fg("dim", ` · ${formatDuration(now - e.at)} ago`);
+			all.push(truncateToWidth(`${th.fg("accent", `#${e.seq} ${noteAuthor(e.author)}`)}${to}${topic}${age}`, width));
+			for (const line of wrapTextWithAnsi(e.text, Math.max(10, width - 2))) all.push(`  ${line}`);
+		}
+		const height = Math.max(3, this.bodyHeight());
+		const maxScroll = Math.max(0, all.length - height);
+		this.scroll = Math.min(this.scroll, maxScroll);
+		const end = all.length - this.scroll;
+		const lines = all.slice(Math.max(0, end - height), end);
+		if (this.scroll > 0) lines.push(th.fg("dim", `↓ ${this.scroll} more lines (end to follow)`));
+		return { title: `Scratchpad · ${entries.length} entr${entries.length === 1 ? "y" : "ies"}`, lines };
 	}
 }

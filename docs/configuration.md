@@ -21,24 +21,25 @@ Unknown keys are ignored with a warning. A value with the wrong type is ignored 
 
 ## Settings
 
-| Key                    | Default     | Meaning                                                                                                                                         |
-| ---------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `subagentModel`        | main model  | Default subagent model, `provider/id[:thinking]`. See [Models](../README.md#models) for what overrides it.                                      |
-| `defaultAgent`         | `"general"` | Agent used when `delegate` names none.                                                                                                          |
-| `maxConcurrent`        | `4`         | Subagents running at the same time (1–64). More tasks wait in a queue.                                                                          |
-| `maxRetained`          | `20`        | Finished tasks whose sessions stay loaded. Older ones are released and reopened from disk when continued.                                       |
-| `maxTurns`             | `200`       | Model turns per run. At the limit the subagent is asked to wrap up. `0` means no limit.                                                         |
-| `graceTurns`           | `3`         | Turns after the wrap-up request before the run is aborted and marked failed.                                                                    |
-| `timeoutMinutes`       | `0`         | Wall-clock limit per run. The run is aborted and marked failed. `0` means none.                                                                 |
-| `resultMaxChars`       | `8000`      | Result characters put into the main agent's context. Longer results are truncated, and the full text is written to a file named in the message. |
-| `reportUsage`          | `true`      | Record each subagent model call in the main session (`kind: "subagent"`), so pi's footer and session totals include subagent tokens and cost.   |
-| `persistSessions`      | `true`      | Save subagent sessions under `~/.pi/agent/offload/sessions/`, so tasks can be continued after a restart.                                        |
-| `sessionRetentionDays` | `30`        | Delete saved subagent sessions not touched for this many days. `0` keeps them.                                                                  |
-| `extensions`           | `"inherit"` | `"inherit"`: subagents load the same extensions as the main agent. `"none"`: only pi's built-in tools.                                          |
-| `mcp`                  | `true`      | Connect MCP servers in subagents.                                                                                                               |
-| `delegationPrompt`     | `true`      | Add the delegation rules to the main agent's system prompt. Turn off if you only want to delegate on request.                                   |
-| `widget`               | `true`      | Show active tasks above the editor.                                                                                                             |
-| `shortcut`             | `"alt+o"`   | Key that opens the task browser. `""` disables it. Read from the global file only, when pi starts.                                              |
+| Key                    | Default     | Meaning                                                                                                                                                                                            |
+| ---------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `subagentModel`        | main model  | Default subagent model, `provider/id[:thinking]`. See [Models](../README.md#models) for what overrides it.                                                                                         |
+| `defaultAgent`         | `"general"` | Agent used when `delegate` names none.                                                                                                                                                             |
+| `maxConcurrent`        | `4`         | Subagents running at the same time (1–64). More tasks wait in a queue.                                                                                                                             |
+| `maxRetained`          | `20`        | Finished tasks whose sessions stay loaded. Older ones are released and reopened from disk when continued.                                                                                          |
+| `maxTurns`             | `200`       | Model turns per run. At the limit the subagent is asked to wrap up. `0` means no limit.                                                                                                            |
+| `graceTurns`           | `3`         | Turns after the wrap-up request before the run is aborted and marked failed.                                                                                                                       |
+| `timeoutMinutes`       | `0`         | Wall-clock limit per run. The run is aborted and marked failed. `0` means none.                                                                                                                    |
+| `resultMaxChars`       | `8000`      | Result characters put into the main agent's context. Longer results are truncated, and the full text is written to a file named in the message.                                                    |
+| `reportUsage`          | `true`      | Record each subagent model call in the main session (`kind: "subagent"`), so pi's footer and session totals include subagent tokens and cost.                                                      |
+| `persistSessions`      | `true`      | Save subagent sessions under `~/.pi/agent/offload/sessions/`, so tasks can be continued after a restart.                                                                                           |
+| `sessionRetentionDays` | `30`        | Delete saved subagent sessions not touched for this many days. `0` keeps them.                                                                                                                     |
+| `extensions`           | `"inherit"` | `"inherit"`: subagents load the same extensions as the main agent. `"none"`: only pi's built-in tools.                                                                                             |
+| `mcp`                  | `true`      | Connect MCP servers in subagents.                                                                                                                                                                  |
+| `scratchpad`           | `"push"`    | Shared [scratchpad](scratchpad.md). `"push"`: running subagents get new entries before their next step. `"pull"`: only when a run starts and with `scratchpad_read`. `"off"`: no scratchpad tools. |
+| `delegationPrompt`     | `true`      | Add the delegation rules to the main agent's system prompt. Turn off if you only want to delegate on request.                                                                                      |
+| `widget`               | `true`      | Show active tasks above the editor.                                                                                                                                                                |
+| `shortcut`             | `"alt+o"`   | Key that opens the task browser. `""` disables it. Read from the global file only, when pi starts.                                                                                                 |
 
 ## Where a value comes from
 

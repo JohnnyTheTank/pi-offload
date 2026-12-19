@@ -46,16 +46,24 @@ describe("config", () => {
 	});
 
 	it("reports invalid JSON, unknown and invalid keys, and keeps the valid ones", () => {
-		write(path.join(agentDir, "offload.json"), { maxConcurrent: 0, maxTurns: 7, colour: "red", extensions: "some" });
+		write(path.join(agentDir, "offload.json"), {
+			maxConcurrent: 0,
+			maxTurns: 7,
+			colour: "red",
+			extensions: "some",
+			scratchpad: "loud",
+		});
 		write(path.join(project, ".pi", "offload.json"), "{ nope");
 		const loaded = loadConfig({ agentDir, cwd: project, projectTrusted: true });
 		expect(loaded.config.maxTurns).toBe(7);
 		expect(loaded.config.maxConcurrent).toBe(DEFAULT_CONFIG.maxConcurrent);
 		expect(loaded.config.extensions).toBe("inherit");
+		expect(loaded.config.scratchpad).toBe("push");
 		const messages = loaded.diagnostics.map((d) => `${d.level}: ${d.message}`).join("\n");
 		expect(messages).toMatch(/warning: unknown key "colour"/);
 		expect(messages).toMatch(/error: "maxConcurrent"/);
 		expect(messages).toMatch(/error: "extensions"/);
+		expect(messages).toMatch(/error: "scratchpad"/);
 		expect(messages).toMatch(/invalid JSON/);
 	});
 

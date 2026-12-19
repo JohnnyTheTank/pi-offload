@@ -1,0 +1,159 @@
+/**
+ * A scratchpad shared by the subagents of one main session, the main agent and the user.
+ *
+ * Entries are short notes: interfaces, decisions, files someone is editing, questions to another
+ * task. Readers keep a cursor (the highest entry they have seen), so each reader gets only what is
+ * new to it. Delivery is up to subscribers: `write()` asks each one whether it took the entry.
+ * No UI and no ExtensionAPI here.
+ */
+import { EventEmitter } from "node:events";
+import type { ScratchpadAuthor, ScratchpadEntry } from "./types.ts";
+
+export const SCRATCHPAD_TEXT_MAX = 2000;
+export const SCRATCHPAD_TOPIC_MAX = 60;
+
+export interface ScratchpadWrite {
+	text: string;
+	topic?: string;
+	to?: string[];
+}
+
+export interface ScratchpadFilter {
+	topic?: string;
+	/** Only entries with a higher number. */
+	since?: number;
+	/** The last n entries. */
+	limit?: number;
+}
+
+export interface ScratchpadEvents {
+	/** An entry was written (not when restored). */
+	entry: [entry: ScratchpadEntry, deliveredTo: string[]];
+}
+
+/** Takes an entry for one reader. Returns true when it was (or will be) delivered right away. */
+export type ScratchpadSubscriber = (entry: ScratchpadEntry) => boolean;
+
+export class ScratchpadError extends Error {
+	constructor(
+		message: string,
+		readonly code: "empty" | "too_long",
+	) {
+		super(message);
+		this.name = "ScratchpadError";
+	}
+}
+
+export class Scratchpad extends EventEmitter<ScratchpadEvents> {
+	private entries: ScratchpadEntry[] = [];
+	private readonly cursors = new Map<string, number>();
+	private readonly subscribers = new Map<string, ScratchpadSubscriber>();
+
+	get size(): number {
+		return this.entries.length;
+	}
+
+	/** Highest entry number so far (0 when empty). */
+	get last(): number {
+		return this.entries.at(-1)?.seq ?? 0;
+	}
+
+	write(author: ScratchpadAuthor, input: ScratchpadWrite): { entry: ScratchpadEntry; deliveredTo: string[] } {
+		const text = input.text.trim();
+		if (!text) throw new ScratchpadError("The entry is empty", "empty");
+		if (text.length > SCRATCHPAD_TEXT_MAX) {
+			throw new ScratchpadError(
+				`The entry has ${text.length} characters; the limit is ${SCRATCHPAD_TEXT_MAX}. Write the essentials, or put details in a file and point to it.`,
+				"too_long",
+			);
+		}
+		const topic = input.topic?.replace(/\s+/g, " ").trim().slice(0, SCRATCHPAD_TOPIC_MAX) || undefined;
+		const to = normalizeTargets(input.to);
+		const entry: ScratchpadEntry = { seq: this.last + 1, at: Date.now(), author, text, topic, to };
+		this.entries.push(entry);
+		// The writer's cursor stays: older entries it has not seen stay unread (own ones never are).
+		const self = readerOf(author);
+
+		const deliveredTo: string[] = [];
+		for (const [reader, take] of this.subscribers) {
+			if (reader === self || !isFor(entry, reader)) continue;
+			try {
+				if (take(entry)) deliveredTo.push(reader);
+			} catch {
+				// A broken subscriber must not stop the others.
+			}
+		}
+		this.emit("entry", entry, deliveredTo);
+		return { entry, deliveredTo };
+	}
+
+	/** Entries, oldest first. */
+	read(filter: ScratchpadFilter = {}): ScratchpadEntry[] {
+		const topic = filter.topic?.trim().toLowerCase();
+		let list = this.entries.filter(
+			(e) => (filter.since === undefined || e.seq > filter.since) && (!topic || e.topic?.toLowerCase() === topic),
+		);
+		if (filter.limit !== undefined && filter.limit >= 0) list = list.slice(Math.max(0, list.length - filter.limit));
+		return list;
+	}
+
+	/** Entries this reader has not seen, written by others and meant for everyone or for it. */
+	unread(reader: string): ScratchpadEntry[] {
+		const seen = this.seen(reader);
+		return this.entries.filter((e) => e.seq > seen && readerOf(e.author) !== reader && isFor(e, reader));
+	}
+
+	seen(reader: string): number {
+		return this.cursors.get(reader) ?? 0;
+	}
+
+	markSeen(reader: string, seq: number): void {
+		if (seq > this.seen(reader)) this.cursors.set(reader, seq);
+	}
+
+	/** Receive new entries meant for `reader` as they are written. Returns the unsubscribe function. */
+	subscribe(reader: string, take: ScratchpadSubscriber): () => void {
+		this.subscribers.set(reader, take);
+		return () => {
+			if (this.subscribers.get(reader) === take) this.subscribers.delete(reader);
+		};
+	}
+
+	/** Load entries and cursors of an earlier session. Replaces the current content. */
+	restore(entries: readonly ScratchpadEntry[], cursors: Record<string, number> = {}): void {
+		const bySeq = new Map<number, ScratchpadEntry>();
+		for (const e of entries) if (e && Number.isInteger(e.seq) && typeof e.text === "string") bySeq.set(e.seq, e);
+		this.entries = [...bySeq.values()].sort((a, b) => a.seq - b.seq).map((e) => structuredClone(e));
+		this.cursors.clear();
+		for (const [reader, seq] of Object.entries(cursors)) if (Number.isFinite(seq)) this.cursors.set(reader, seq);
+	}
+
+	/** Forget everything (when the main session ends). Subscribers are dropped too. */
+	clear(): void {
+		this.entries = [];
+		this.cursors.clear();
+		this.subscribers.clear();
+	}
+}
+
+/** Reader id of an author: the task id, "main" or "user". */
+export function readerOf(author: ScratchpadAuthor): string {
+	return author.kind === "task" ? author.id : author.kind;
+}
+
+/** Whether an entry is meant for this reader. */
+export function isFor(entry: ScratchpadEntry, reader: string): boolean {
+	return !entry.to?.length || entry.to.includes(reader);
+}
+
+function normalizeTargets(to: readonly string[] | undefined): string[] | undefined {
+	const ids = [
+		...new Set(
+			(to ?? [])
+				.map((t) => t.trim().toLowerCase())
+				.filter(Boolean)
+				.map((t) => (/^\d+$/.test(t) ? `t${t}` : t)),
+		),
+	];
+	return ids.length ? ids : undefined;
+}

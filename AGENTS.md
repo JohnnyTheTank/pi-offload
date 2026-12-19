@@ -11,8 +11,8 @@ pi-offload is a pi extension (TypeScript, ESM, Node 22.19+). It runs background 
 
 ## Layout
 
-- `src/core/`: no UI and no `ExtensionAPI`. The task manager, subagent sessions, agents, config, worktrees, store.
-- `src/extension/`: tools, commands and doctor, using `ExtensionAPI`.
+- `src/core/`: no UI and no `ExtensionAPI`. The task manager, subagent sessions, agents, config, worktrees, store, scratchpad.
+- `src/extension/`: tools, commands, doctor and the scratchpad extension, using `ExtensionAPI`.
 - `src/tui/`: the task browser, widget and renderers.
 - `src/offload.ts`: wires everything together. `src/index.ts`: the public API.
 - See `docs/architecture.md` for how a task flows through these.

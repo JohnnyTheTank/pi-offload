@@ -195,6 +195,12 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 		return entry.transcript;
 	}
 
+	/** Add a line to a task's transcript, e.g. a scratchpad entry that reached it. Unknown ids are ignored. */
+	annotate(id: string, item: { kind: "note" | "info"; text: string }): void {
+		const entry = this.entries.get(normalizeId(id));
+		if (entry) this.record(entry, { ...item, at: Date.now() });
+	}
+
 	/** Whether a finished task can still be continued. */
 	canContinue(id: string): boolean {
 		const entry = this.entries.get(normalizeId(id));

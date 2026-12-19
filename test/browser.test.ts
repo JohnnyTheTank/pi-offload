@@ -1,6 +1,7 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { type TUI, visibleWidth } from "@earendil-works/pi-tui";
 import { describe, expect, it, vi } from "vitest";
+import { Scratchpad } from "../src/core/scratchpad.ts";
 import { TaskManager } from "../src/core/task-manager.ts";
 import type { SubagentEvent, SubagentHandle } from "../src/core/types.ts";
 import { TaskBrowser, transcriptLines } from "../src/tui/browser.ts";
@@ -82,6 +83,47 @@ describe("task browser", () => {
 		expect(lines.join("\n")).toContain("No tasks yet");
 		expect(lines.every((l) => visibleWidth(l) <= 40)).toBe(true);
 		browser.dispose();
+	});
+
+	it("shows the scratchpad and writes to it as the user", async () => {
+		const { tasks, tui, done, handles } = setup();
+		const pad = new Scratchpad();
+		tasks.start({ title: "API", prompt: "api", cwd: "/r" });
+		await vi.waitFor(() => expect(handles.size).toBe(1));
+		pad.write({ kind: "task", id: "t1", title: "API" }, { text: "GET /users returns a list", topic: "api" });
+
+		const browser = new TaskBrowser(tasks, tui, theme, done, undefined, pad);
+		expect(browser.render(100).map(strip).join("\n")).toContain("n scratchpad");
+		press(browser, "n");
+		let view = browser.render(100).map(strip).join("\n");
+		expect(view).toContain("Scratchpad · 1 entry");
+		expect(view).toContain('#1 t1 "API" [api]');
+		expect(view).toContain("GET /users returns a list");
+		expect(view).toContain("w write");
+
+		pad.subscribe("t1", () => true);
+		press(browser, "w", ..."ship it".split(""), "\r");
+		expect(pad.read().at(-1)).toMatchObject({ seq: 2, author: { kind: "user" }, text: "ship it" });
+		view = browser.render(100).map(strip).join("\n");
+		expect(view).toContain("#2 saved, delivered to t1");
+		expect(view).toContain("#2 user");
+
+		press(browser, "w", "\x1b"); // abandon an entry
+		expect(pad.size).toBe(2);
+		press(browser, "\x1b");
+		expect(browser.render(100).map(strip).join("\n")).toContain("Background tasks");
+		browser.dispose();
+
+		const direct = new TaskBrowser(tasks, tui, theme, done, undefined, pad, true);
+		expect(
+			direct
+				.render(60)
+				.map(strip)
+				.every((l) => visibleWidth(l) <= 60),
+		).toBe(true);
+		expect(direct.render(60).map(strip)[0]).toContain("Scratchpad");
+		direct.dispose();
+		await tasks.shutdown();
 	});
 
 	it("indents wrapped transcript lines under their marker", () => {

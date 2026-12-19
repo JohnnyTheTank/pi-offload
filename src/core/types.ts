@@ -111,6 +111,8 @@ export interface Task {
 	/** Saved session of the subagent, if persisted. */
 	sessionFile?: string;
 	worktree?: WorktreeInfo;
+	/** Highest scratchpad entry this task has seen. Saved with the task record. */
+	notesSeen?: number;
 }
 
 export type TranscriptEntry =
@@ -118,7 +120,9 @@ export type TranscriptEntry =
 	| { kind: "assistant"; text: string; at: number }
 	| { kind: "tool"; name: string; summary: string; at: number }
 	| { kind: "tool_result"; name: string; isError: boolean; text: string; at: number }
-	| { kind: "info" | "error"; text: string; at: number };
+	| { kind: "info" | "error"; text: string; at: number }
+	/** A scratchpad entry that reached the task. */
+	| { kind: "note"; text: string; at: number };
 
 /** Usage of one subagent model call, for roll-up into the main session. */
 export interface UsageReport {
@@ -164,4 +168,19 @@ export interface WorkspaceProvider {
 	afterRun(task: Readonly<Task>, info: WorktreeInfo): Promise<WorktreeInfo>;
 	/** Remove the worktree directory. The branch is kept if it has commits, deleted otherwise. */
 	release(info: WorktreeInfo): Promise<WorktreeInfo>;
+}
+
+/** Who wrote a scratchpad entry. */
+export type ScratchpadAuthor = { kind: "task"; id: string; title: string } | { kind: "main" } | { kind: "user" };
+
+/** One entry of the shared scratchpad. */
+export interface ScratchpadEntry {
+	/** 1, 2, 3... per main session. */
+	seq: number;
+	at: number;
+	author: ScratchpadAuthor;
+	text: string;
+	topic?: string;
+	/** Task ids the entry is meant for. Undefined: everyone. */
+	to?: string[];
 }

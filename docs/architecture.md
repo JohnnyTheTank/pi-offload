@@ -12,6 +12,7 @@ src/
     agents.ts          built-in agents, markdown agent files
     config.ts          offload.json loading, validation (typebox), layering
     worktree.ts        git worktree provider
+    scratchpad.ts      shared notes: entries, read positions, subscribers
     store.ts           saved sessions, result files, transcripts from session files
     model-spec.ts      "provider/id[:thinking]"
     compat.ts          the one private pi field we read, CLI flags, -e extension paths
@@ -19,11 +20,12 @@ src/
     prompts.ts         delegation and subagent prompts
   extension/           uses ExtensionAPI
     tools.ts           delegate, task_status, task_steer, task_cancel
-    commands.ts        /tasks, /steer, /cancel, /offload
+    scratchpad.ts      scratchpad_write/_read, digest at run start, delivery while running
+    commands.ts        /tasks, /steer, /cancel, /scratchpad, /offload
     doctor.ts          /offload doctor and /offload config reports
     ui-proxy.ts        forwards dialogs of subagent extensions to the user
   tui/
-    browser.ts         task browser overlay (list + live transcript)
+    browser.ts         task browser overlay (list, live transcript, scratchpad)
     widget.ts          active tasks above the editor, footer status
     renderers.ts       tool call/result and result-message rendering
 ```
@@ -38,9 +40,20 @@ src/
 6. **report.** `offload.ts` writes the task record into the main session (`appendEntry("offload-task")`). If the result is long, it writes the full text to a file. It batches results that finish together into one `offload-result` message, sent with `deliverAs: "steer"` and `triggerTurn: true`.
 7. **release.** Beyond `maxRetained` finished tasks, the oldest sessions get a `session_shutdown` (so extensions can clean up) and are disposed. Worktrees are removed at the same time. Saved sessions stay on disk for continuations.
 
+## Scratchpad
+
+`createOffload()` owns one `Scratchpad` (core, no UI). Each subagent gets its own instance of the scratchpad extension through `taskExtensions`; the main session gets one too. The extension:
+
+- registers `scratchpad_write` and `scratchpad_read`;
+- answers `before_agent_start` with a hidden `offload-scratchpad` message holding the unread entries (and, for subagents, the other active tasks), then moves the reader's position;
+- in `"push"` mode subscribes to the scratchpad. When another author writes while this agent runs, it takes the entry, batches entries for 250 ms and sends them with `pi.sendMessage(…, { deliverAs: "steer" })`, which pi delivers before the next model call. An idle agent declines, so nothing wakes a finished task.
+
+`offload.ts` saves every entry as an `offload-scratchpad-entry` custom entry in the main session and each task's read position in its task record.
+
 ## Persistence
 
 - **Task records** are custom entries in the main session file, appended on creation, start, steer and finish. The last record per task wins.
+- **Scratchpad entries** are custom entries too, one per entry. On `session_start` they are restored with each task's read position (`notesSeen` in its record) and the main agent's (from the last digest it received).
 - **Subagent sessions** are ordinary pi session files under `~/.pi/agent/offload/sessions/<main session id>/`.
 - On `session_start`, records are read back. Tasks that were queued or running are marked `interrupted`, and the main agent gets one note listing them. The transcript of a restored task is rebuilt from its session file the first time someone opens it.
 

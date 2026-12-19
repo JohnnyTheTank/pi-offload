@@ -1,5 +1,5 @@
 /** Plain-text formatting of tasks, shared by tools, commands, the widget and SDK hosts. */
-import type { Task, TaskStatus } from "./types.ts";
+import type { ScratchpadAuthor, ScratchpadEntry, Task, TaskStatus } from "./types.ts";
 
 export function formatDuration(ms: number): string {
 	const s = Math.max(0, Math.round(ms / 1000));
@@ -113,4 +113,35 @@ export function resultMessage(task: Readonly<Task>, resultMax: number): string {
 	else if (task.status === "done") body.push("(The subagent gave no final text.)");
 	if (task.resultFile) body.push("", `Full result: ${task.resultFile}`);
 	return body.join("\n");
+}
+
+/** Who wrote a scratchpad entry, e.g. `t2 "Build the API"`, `main agent` or `user`. */
+export function noteAuthor(author: ScratchpadAuthor): string {
+	if (author.kind === "task") return `${author.id} "${oneLine(author.title, 40)}"`;
+	return author.kind === "main" ? "main agent" : "user";
+}
+
+/** One scratchpad entry as text: `#7 t1 "Fix tests" → t2 [api]: text`. */
+export function formatNote(entry: ScratchpadEntry): string {
+	const to = entry.to?.length ? ` → ${entry.to.join(", ")}` : "";
+	const topic = entry.topic ? ` [${entry.topic}]` : "";
+	return `#${entry.seq} ${noteAuthor(entry.author)}${to}${topic}: ${entry.text}`;
+}
+
+/**
+ * Several entries as one block, newest last. Keeps the newest entries within the limits and says
+ * how many older ones were left out.
+ */
+export function notesDigest(entries: readonly ScratchpadEntry[], maxEntries = 40, maxChars = 6000): string {
+	const out: string[] = [];
+	let chars = 0;
+	for (let i = entries.length - 1; i >= 0 && out.length < maxEntries; i--) {
+		const line = formatNote(entries[i]!);
+		if (out.length && chars + line.length > maxChars) break;
+		out.unshift(line);
+		chars += line.length + 1;
+	}
+	const omitted = entries.length - out.length;
+	if (omitted > 0) out.unshift(`(${omitted} older entr${omitted === 1 ? "y" : "ies"} left out: use scratchpad_read)`);
+	return out.join("\n");
 }
