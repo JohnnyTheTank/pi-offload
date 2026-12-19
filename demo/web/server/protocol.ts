@@ -80,11 +80,33 @@ export interface ServerInfo {
 	mock: boolean;
 }
 
+/** pi-offload's `ScratchpadAuthor`. */
+export type ScratchpadAuthor = { kind: "task"; id: string; title: string } | { kind: "main" } | { kind: "user" };
+
+/** pi-offload's `ScratchpadEntry`: a note on the scratchpad the tasks, the main agent and the user share. */
+export interface ScratchpadEntry {
+	seq: number;
+	at: number;
+	author: ScratchpadAuthor;
+	text: string;
+	topic?: string;
+	/** Task ids the entry is meant for; none means everyone. */
+	to?: string[];
+}
+
+/** Reply to `POST /api/scratchpad`. */
+export interface NoteWritten {
+	seq: number;
+	/** Running tasks that received the entry right away. */
+	deliveredTo: string[];
+}
+
 export interface Snapshot {
 	info: ServerInfo;
 	messages: ChatMessage[];
 	running: boolean;
 	tasks: TaskView[];
+	notes: ScratchpadEntry[];
 }
 
 /** Server-sent events on `/api/events`: `event:` is the key, `data:` the JSON payload. */
@@ -94,6 +116,7 @@ export interface ServerEvents {
 	running: { running: boolean };
 	task: TaskView;
 	transcript: { taskId: string; entry: TranscriptEntry };
+	note: { entry: ScratchpadEntry; deliveredTo: string[] };
 }
 
 export type ServerEvent = { [K in keyof ServerEvents]: { type: K; data: ServerEvents[K] } }[keyof ServerEvents];

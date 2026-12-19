@@ -18,15 +18,24 @@ import {
 	ModelRuntime,
 	SessionManager,
 } from "@earendil-works/pi-coding-agent";
-import { createOffload, type Offload, resolveModelSpec, type Task, type TranscriptEntry } from "../../../src/index.ts";
+import {
+	createOffload,
+	type Offload,
+	resolveModelSpec,
+	type ScratchpadEntry,
+	type Task,
+	type TranscriptEntry,
+} from "../../../src/index.ts";
 import { registerMockModels } from "./faux.ts";
 import { ChatLog } from "./messages.ts";
 import type {
 	ChatMessage,
+	NoteWritten,
 	ServerEvent,
 	ServerInfo,
 	Snapshot,
 	TaskView,
+	ScratchpadEntry as WireScratchpadEntry,
 	TranscriptEntry as WireTranscriptEntry,
 } from "./protocol.ts";
 
@@ -42,6 +51,8 @@ export interface Host {
 	transcript(taskId: string): WireTranscriptEntry[];
 	steer(taskId: string, text: string): Promise<TaskView>;
 	cancel(taskId: string): Promise<TaskView>;
+	/** Posts a note as the user to the scratchpad; running tasks get it before their next step. */
+	writeNote(text: string, topic?: string): NoteWritten;
 	shutdown(): Promise<void>;
 }
 
@@ -129,6 +140,13 @@ export async function createHost(repoRoot: string): Promise<Host> {
 		send({ type: "transcript", data: { taskId: task.id, entry: wire(entry) } });
 	});
 
+	// Scratchpad entries from tasks, the main agent and the user, with the running tasks that got them.
+	const onNote = (entry: ScratchpadEntry, deliveredTo: string[]) => {
+		flush();
+		send({ type: "note", data: { entry: wireNote(entry), deliveredTo } });
+	};
+	offload.scratchpad.on("entry", onNote);
+
 	const taskOrThrow = (id: string) => {
 		const task = offload.tasks.get(id);
 		if (!task) throw new HttpError(404, `Unknown task "${id}"`);
@@ -142,6 +160,7 @@ export async function createHost(repoRoot: string): Promise<Host> {
 			messages: structuredClone(chat.messages),
 			running: chat.running,
 			tasks: offload.tasks.list().map((t) => toView(offload, t)),
+			notes: offload.scratchpad.read().map(wireNote),
 		}),
 		subscribe(listener) {
 			listeners.add(listener);
@@ -164,8 +183,13 @@ export async function createHost(repoRoot: string): Promise<Host> {
 			const task = await offload.tasks.cancel(taskOrThrow(id).id, "user");
 			return toView(offload, task);
 		},
+		writeNote(text, topic) {
+			const { entry, deliveredTo } = offload.scratchpad.write({ kind: "user" }, { text, topic });
+			return { seq: entry.seq, deliveredTo };
+		},
 		async shutdown() {
 			clearTimeout(timer);
+			offload.scratchpad.off("entry", onNote);
 			await offload.tasks.shutdown();
 			session.dispose();
 			setup.cleanup?.();
@@ -289,6 +313,11 @@ function toView(offload: Offload, task: Readonly<Task>): TaskView {
 		},
 		canContinue: offload.tasks.canContinue(task.id),
 	};
+}
+
+/** pi-offload's scratchpad entry; fails to compile if protocol.ts drifts. */
+function wireNote(entry: ScratchpadEntry): WireScratchpadEntry {
+	return structuredClone(entry);
 }
 
 /** pi-offload's transcript entry; the assignment fails to compile if protocol.ts drifts. */

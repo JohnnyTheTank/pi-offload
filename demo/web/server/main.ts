@@ -11,7 +11,7 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer as createVite } from "vite";
-import { TaskError } from "../../../src/index.ts";
+import { ScratchpadError, TaskError } from "../../../src/index.ts";
 import { createHost, type Host, HttpError } from "./host.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -60,6 +60,11 @@ async function api(req: http.IncomingMessage, res: http.ServerResponse): Promise
 		const { text } = await body(req);
 		host.prompt(requireText(text));
 		return json(res, 202, { ok: true });
+	}
+	if (route === "POST /api/scratchpad") {
+		const { text, topic } = await body(req);
+		const t = typeof topic === "string" && topic.trim() ? topic.trim() : undefined;
+		return json(res, 200, host.writeNote(requireText(text), t));
 	}
 	if (route === "POST /api/abort") {
 		await host.abort();
@@ -127,7 +132,8 @@ function json(res: http.ServerResponse, status: number, data: unknown): void {
 }
 
 function fail(res: http.ServerResponse, err: unknown): void {
-	const status = err instanceof HttpError ? err.status : err instanceof TaskError ? 409 : 500;
+	const status =
+		err instanceof HttpError ? err.status : err instanceof TaskError ? 409 : err instanceof ScratchpadError ? 400 : 500;
 	if (status === 500) console.error(err);
 	if (res.headersSent) res.end();
 	else json(res, status, { error: (err as Error).message });

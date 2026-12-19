@@ -1,4 +1,4 @@
-import type { TaskView, TranscriptEntry } from "../../server/protocol.ts";
+import type { NoteWritten, TaskView, TranscriptEntry } from "../../server/protocol.ts";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
 	const res = await fetch(path, init);
@@ -18,4 +18,6 @@ export const api = {
 	/** Redirects a running task, or continues a finished one. */
 	steer: (id: string, text: string) => post<TaskView>(`/api/tasks/${encodeURIComponent(id)}/steer`, { text }),
 	cancel: (id: string) => post<TaskView>(`/api/tasks/${encodeURIComponent(id)}/cancel`),
+	/** Posts a note as the user to the scratchpad the tasks share. */
+	writeNote: (text: string, topic?: string) => post<NoteWritten>("/api/scratchpad", { text, topic }),
 };

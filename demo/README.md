@@ -58,7 +58,8 @@ npm run demo:web                # real models, chosen as above
 ```
 
 - **Chat** with the main agent. `delegate` calls show as cards with the task's live status, and results arrive as their own cards, followed by the main agent's summary. A message sent while the main agent works steers its current turn.
-- **Task panel** on the right: every task with its status, activity, turns, tokens and cost. Open one for its live transcript. Steer a running task, continue a finished one, or cancel it. These go straight to `offload.tasks`, not through the main agent.
+- **Task panel** on the right: every task with its status, activity, turns, tokens and cost. Open one for its live transcript. Steer a running task, continue a finished one, or cancel it. These go straight to `offload.tasks`, not through the main agent. Notes that reached a task show in its transcript as scratchpad cards.
+- **Scratchpad** tab in the same panel: every entry the tasks, the main agent and you post to the [scratchpad](../docs/scratchpad.md), live, with a counter for new ones. Post a note to all tasks from there: running tasks read it before their next step, and the reply says which tasks got it. It goes straight to `offload.scratchpad`.
 - **Mock mode** (`PI_OFFLOAD_DEMO_FAUX=1`) uses pi-ai's faux provider. The main agent delegates two tasks when asked to fix the tests, calls `task_status` when asked for the status, and answers anything else directly. The subagents read three playground files with a pause before each step (4 s, or `PI_OFFLOAD_DEMO_STEP_MS`), acknowledge steers and change nothing. Mock mode keeps its pi files in a temporary directory and loads no extensions, skills or MCP servers from your setup.
 
 The server listens on 127.0.0.1 only and accepts requests only for its own host name and origin, because the agent can run commands. `PORT` changes the port. The state lives in the server process: reloading the page keeps the conversation and the tasks, restarting the server starts over.
@@ -70,7 +71,7 @@ The server listens on 127.0.0.1 only and accepts requests only for its own host 
 | [`server/main.ts`](web/server/main.ts)                   | HTTP API, server-sent events, Vite middleware                                 |
 | [`server/faux.ts`](web/server/faux.ts)                   | the scripted models of mock mode                                              |
 | [`src/runtime.tsx`](web/src/runtime.tsx)                 | assistant-ui's `useExternalStoreRuntime` over the server's state              |
-| [`src/components/offload/`](web/src/components/offload/) | the `delegate` and result cards, the task panel                               |
+| [`src/components/offload/`](web/src/components/offload/) | the `delegate` and result cards, the task panel and the scratchpad            |
 
 The chat itself is assistant-ui's `Thread` from its shadcn registry (`src/components/assistant-ui/`, `src/components/ui/`). The only changes to it: Send replaces Stop while you type during a run, and buttons for features the runtime does not offer (attachments, regenerate) are hidden.
 

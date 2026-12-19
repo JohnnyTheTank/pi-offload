@@ -1,10 +1,18 @@
 /**
- * The web demo's reducer from pi session events to chat messages (demo/web/server/messages.ts).
- * The rest of the demo is checked by `npm --prefix demo/web run check` and by hand.
+ * The web demo's reducer from pi session events to chat messages (demo/web/server/messages.ts),
+ * its scratchpad helpers, and the host's scratchpad API in mock mode. The rest of the demo is
+ * checked by `npm --prefix demo/web run check` and by hand.
  */
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
+import { createHost } from "../demo/web/server/host.ts";
 import { ChatLog } from "../demo/web/server/messages.ts";
+import type { ScratchpadEntry, ServerEvent } from "../demo/web/server/protocol.ts";
+import { addNote, authorLabel, unseenCount } from "../demo/web/src/lib/notes.ts";
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 const ev = (e: Record<string, unknown>) => e as unknown as AgentSessionEvent;
 const assistant = (content: unknown[], extra: Record<string, unknown> = {}) => ({
@@ -136,5 +144,52 @@ describe("demo web ChatLog", () => {
 			["user", undefined, undefined],
 			["assistant", "cancelled", undefined],
 		]);
+	});
+});
+
+describe("demo web scratchpad", () => {
+	const note = (seq: number, author: ScratchpadEntry["author"] = { kind: "main" }): ScratchpadEntry => ({
+		seq,
+		at: seq,
+		author,
+		text: `note ${seq}`,
+	});
+
+	it("keeps entries sorted without duplicates, labels authors and counts unseen entries", () => {
+		let notes = addNote([], note(2));
+		notes = addNote(notes, note(1, { kind: "user" }));
+		notes = addNote(notes, note(2));
+		notes = addNote(notes, note(3, { kind: "task", id: "t1", title: "API" }));
+		expect(notes.map((n) => n.seq)).toEqual([1, 2, 3]);
+		expect(notes.map((n) => authorLabel(n.author))).toEqual(["you", "main agent", 't1 "API"']);
+		// The user's own entries never count as new.
+		expect(unseenCount(notes, 0)).toBe(2);
+		expect(unseenCount(notes, 2)).toBe(1);
+	});
+
+	it("posts notes as the user, sends them to browsers and includes them in the snapshot", async () => {
+		const saved = process.env.PI_OFFLOAD_DEMO_FAUX;
+		process.env.PI_OFFLOAD_DEMO_FAUX = "1";
+		const host = await createHost(repoRoot);
+		try {
+			const events: ServerEvent[] = [];
+			host.subscribe((e) => events.push(e));
+			expect(host.writeNote("Use tabs", "style")).toEqual({ seq: 1, deliveredTo: [] });
+			expect(() => host.writeNote("x".repeat(2001))).toThrow(/2000/);
+			expect(events).toEqual([
+				{
+					type: "note",
+					data: {
+						entry: { seq: 1, at: expect.any(Number), author: { kind: "user" }, text: "Use tabs", topic: "style" },
+						deliveredTo: [],
+					},
+				},
+			]);
+			expect(host.snapshot().notes.map((n) => n.text)).toEqual(["Use tabs"]);
+		} finally {
+			await host.shutdown();
+			if (saved === undefined) delete process.env.PI_OFFLOAD_DEMO_FAUX;
+			else process.env.PI_OFFLOAD_DEMO_FAUX = saved;
+		}
 	});
 });

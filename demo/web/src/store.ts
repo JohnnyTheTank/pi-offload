@@ -1,10 +1,19 @@
 /**
  * Browser state: a mirror of the server, fed by `GET /api/events`, plus what only the browser
- * knows (the selected task, steers on their way to the main agent, the last error).
+ * knows (the selected task, the side panel's view, steers on their way to the main agent, the
+ * last error).
  */
 import { create } from "zustand";
-import type { ChatMessage, ServerEvents, ServerInfo, TaskView, TranscriptEntry } from "../server/protocol.ts";
+import type {
+	ChatMessage,
+	ScratchpadEntry,
+	ServerEvents,
+	ServerInfo,
+	TaskView,
+	TranscriptEntry,
+} from "../server/protocol.ts";
 import { api } from "./lib/api.ts";
+import { addNote } from "./lib/notes.ts";
 
 interface State {
 	connected: boolean;
@@ -15,6 +24,12 @@ interface State {
 	/** Loaded transcripts, by task id. */
 	transcripts: Record<string, TranscriptEntry[]>;
 	selected?: string;
+	/** The scratchpad the tasks, the main agent and the user share. */
+	notes: ScratchpadEntry[];
+	/** What the side panel shows. */
+	panel: "tasks" | "scratchpad";
+	/** The newest entry the user has seen in the scratchpad view. */
+	notesSeen: number;
 	/** Texts sent while the main agent works; they show in the chat once it takes them. */
 	pendingSteers: string[];
 	error?: string;
@@ -26,6 +41,9 @@ export const useStore = create<State>(() => ({
 	running: false,
 	tasks: {},
 	transcripts: {},
+	notes: [],
+	panel: "tasks",
+	notesSeen: 0,
 	pendingSteers: [],
 }));
 
@@ -55,6 +73,9 @@ export function connect(): () => void {
 			tasks,
 			transcripts: {},
 			selected: keep ? selected : undefined,
+			notes: s.notes,
+			// A restarted server starts with an empty scratchpad.
+			notesSeen: Math.min(get().notesSeen, s.notes.at(-1)?.seq ?? 0),
 		});
 		if (keep) void loadTranscript(selected);
 	});
@@ -74,6 +95,12 @@ export function connect(): () => void {
 		if (loaded) set((s) => ({ transcripts: { ...s.transcripts, [taskId]: [...loaded, entry] } }));
 		else buffered.get(taskId)?.push(entry);
 	});
+	on("note", ({ entry }) =>
+		set((s) => ({
+			notes: addNote(s.notes, entry),
+			notesSeen: s.panel === "scratchpad" ? Math.max(s.notesSeen, entry.seq) : s.notesSeen,
+		})),
+	);
 	source.onerror = () => set({ connected: false });
 	return () => source.close();
 }
@@ -94,8 +121,27 @@ export async function loadTranscript(id: string): Promise<void> {
 }
 
 export function selectTask(id: string | undefined): void {
-	set({ selected: id });
+	set({ selected: id, ...(id && { panel: "tasks" as const }) });
 	if (id && !get().transcripts[id]) void loadTranscript(id);
+}
+
+export function showPanel(panel: "tasks" | "scratchpad"): void {
+	set((s) => ({
+		panel,
+		selected: undefined,
+		notesSeen: panel === "scratchpad" ? (s.notes.at(-1)?.seq ?? s.notesSeen) : s.notesSeen,
+	}));
+}
+
+/** Posts a note to all tasks. Returns the running tasks that got it right away, or undefined on an error. */
+export async function writeNote(text: string): Promise<string[] | undefined> {
+	try {
+		const { deliveredTo } = await api.writeNote(text);
+		return deliveredTo;
+	} catch (err) {
+		showError(err);
+		return undefined;
+	}
 }
 
 /** Sends a message to the main agent; while it works, the server steers its current turn. */

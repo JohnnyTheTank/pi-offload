@@ -11,6 +11,7 @@ All notable changes to pi-offload are documented here. The format follows [Keep 
 - Config key `scratchpad`: `"push"` (default), `"pull"` or `"off"`.
 - `offload.scratchpad`, the `offload:note` event, `scratchpadExtension()` and the `taskExtensions` subagent option for SDK hosts.
 - A web demo in `demo/web` built with assistant-ui: chat with the main agent, cards for delegated tasks and their results, and a task panel with live transcripts, steering, continuing and cancelling. `npm run demo:web:mock` runs it with scripted models and no API key. See [demo/README.md](demo/README.md).
+- The web demo has a Scratchpad tab with all entries and a form to post a note to all tasks, and shows received entries in a task's transcript.
 
 ### Changed
 
