@@ -21,11 +21,11 @@ Die Subagents laufen **im selben Prozess über das pi SDK** (`createAgentSession
 
 ## Steuerung
 
-| Über den Hauptagent (einfach weiterschreiben) | Direkt, ohne LLM (laufen auch während der Agent arbeitet) |
-|---|---|
-| `task_status` – Übersicht oder Details | `/tasks [id]` |
-| `task_steer` – laufenden Task umlenken, fertigen fortsetzen | `/steer <id> <text>` |
-| `task_cancel` – abbrechen | `/cancel <id\|all>` |
+| Über den Hauptagent (einfach weiterschreiben)               | Direkt, ohne LLM (laufen auch während der Agent arbeitet) |
+| ----------------------------------------------------------- | --------------------------------------------------------- |
+| `task_status` – Übersicht oder Details                      | `/tasks [id]`                                             |
+| `task_steer` – laufenden Task umlenken, fertigen fortsetzen | `/steer <id> <text>`                                      |
+| `task_cancel` – abbrechen                                   | `/cancel <id\|all>`                                       |
 
 - **Steer bei laufendem Task:** Die Nachricht wird nach dem aktuellen Schritt eingespeist, also bevor der Subagent das Modell das nächste Mal fragt. Der Subagent wird zusätzlich angewiesen, im Abschlussbericht trotzdem den ganzen Auftrag abzudecken.
 - **Direkte Eingriffe** (`/steer`, `tasks.steer()` aus einem SDK-Host) landen als Notiz im Kontext des Hauptagenten. So versteht er das Ergebnis, obwohl er die Anweisung nicht selbst gegeben hat.
@@ -64,13 +64,22 @@ pi -e /pfad/zu/pi-dispatch/src/index.ts
 ## Im eigenen SDK-Host
 
 ```ts
-import { createAgentSession, DefaultResourceLoader, getAgentDir, SessionManager } from "@earendil-works/pi-coding-agent";
+import {
+	createAgentSession,
+	DefaultResourceLoader,
+	getAgentDir,
+	SessionManager,
+} from "@earendil-works/pi-coding-agent";
 import { createDispatch } from "pi-dispatch";
 
 const dispatch = createDispatch({ maxConcurrent: 3 });
 const loader = new DefaultResourceLoader({ cwd, agentDir: getAgentDir(), extensionFactories: [dispatch.extension] });
 await loader.reload();
-const { session } = await createAgentSession({ cwd, resourceLoader: loader, sessionManager: SessionManager.inMemory(cwd) });
+const { session } = await createAgentSession({
+	cwd,
+	resourceLoader: loader,
+	sessionManager: SessionManager.inMemory(cwd),
+});
 
 // Mit dem Hauptagent reden. Nicht awaiten: prompt() endet erst mit dem Lauf.
 void session.prompt("Fix the failing tests");
@@ -86,21 +95,21 @@ await dispatch.tasks.cancel("t1");
 
 ### Optionen von `createDispatch`
 
-| Option | Standard | |
-|---|---|---|
-| `maxConcurrent` | 4 | gleichzeitig laufende Subagents |
-| `maxRetained` | 20 | fertige Tasks, deren Session für Fortsetzungen erhalten bleibt |
-| `model` | siehe oben | Modell der Subagents: `Model` oder `"provider/id[:thinking]"` |
-| `thinkingLevel` | aus `model`, sonst wie Hauptagent | Thinking-Level der Subagents |
-| `modelRuntime` | die des Hauptagenten | Zugangsdaten und Provider |
-| `subagent.tools` | pi-Standard | Tool-Allowlist der Subagents |
-| `subagent.appendSystemPrompt` / `systemPrompt` | – | Prompt der Subagents erweitern oder ersetzen |
-| `subagent.extensions` | – | Inline-Extensions für die Subagents |
-| `subagent.contextFiles`, `subagent.skills` | `true` | AGENTS.md und Skills laden |
-| `delegationPrompt` | eingebaut | Zusatz zum Hauptprompt; `false` schaltet ihn ab |
-| `resultMaxChars` | 8000 | maximale Länge eines Ergebnisses im Hauptkontext |
-| `commands` | `true` | `/tasks`, `/steer`, `/cancel` registrieren |
-| `createSession` | SDK | eigene Session-Fabrik, z. B. für Tests |
+| Option                                         | Standard                          |                                                                |
+| ---------------------------------------------- | --------------------------------- | -------------------------------------------------------------- |
+| `maxConcurrent`                                | 4                                 | gleichzeitig laufende Subagents                                |
+| `maxRetained`                                  | 20                                | fertige Tasks, deren Session für Fortsetzungen erhalten bleibt |
+| `model`                                        | siehe oben                        | Modell der Subagents: `Model` oder `"provider/id[:thinking]"`  |
+| `thinkingLevel`                                | aus `model`, sonst wie Hauptagent | Thinking-Level der Subagents                                   |
+| `modelRuntime`                                 | die des Hauptagenten              | Zugangsdaten und Provider                                      |
+| `subagent.tools`                               | pi-Standard                       | Tool-Allowlist der Subagents                                   |
+| `subagent.appendSystemPrompt` / `systemPrompt` | –                                 | Prompt der Subagents erweitern oder ersetzen                   |
+| `subagent.extensions`                          | –                                 | Inline-Extensions für die Subagents                            |
+| `subagent.contextFiles`, `subagent.skills`     | `true`                            | AGENTS.md und Skills laden                                     |
+| `delegationPrompt`                             | eingebaut                         | Zusatz zum Hauptprompt; `false` schaltet ihn ab                |
+| `resultMaxChars`                               | 8000                              | maximale Länge eines Ergebnisses im Hauptkontext               |
+| `commands`                                     | `true`                            | `/tasks`, `/steer`, `/cancel` registrieren                     |
+| `createSession`                                | SDK                               | eigene Session-Fabrik, z. B. für Tests                         |
 
 ## Demo
 

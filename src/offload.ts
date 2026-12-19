@@ -1,0 +1,493 @@
+/**
+ * createOffload(): wires the UI-free core into a pi extension.
+ *
+ * Works in pi's TUI, in print/json/rpc mode, and in custom SDK hosts (pass `extension` to
+ * `extensionFactories` and drive `tasks` directly).
+ */
+import path from "node:path";
+import type {
+	ExtensionAPI,
+	ExtensionCommandContext,
+	ExtensionContext,
+	ExtensionFactory,
+	ExtensionUIContext,
+	ModelRuntime,
+} from "@earendil-works/pi-coding-agent";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { type AgentCatalog, type AgentDefinition, discoverAgents, findAgent, formatAgentList } from "./core/agents.ts";
+import { createSdkSessionFactory, type SubagentOptions } from "./core/child-session.ts";
+import { cliCapabilityFlags, runtimeOf, temporaryExtensionPaths } from "./core/compat.ts";
+import { DEFAULT_CONFIG, type LoadedConfig, loadConfig, type OffloadConfig } from "./core/config.ts";
+import { resultMessage, taskLine } from "./core/format.ts";
+import { parseModelSpec, resolveModelSpec } from "./core/model-spec.ts";
+import { DELEGATION_PROMPT } from "./core/prompts.ts";
+import { cleanupOldSessions, loadTranscript, sessionDirFor, TASK_ENTRY_TYPE, writeResultFile } from "./core/store.ts";
+import { TaskManager, toRecord } from "./core/task-manager.ts";
+import type {
+	Actor,
+	AnyModel,
+	SessionFactory,
+	Task,
+	TaskSpec,
+	ThinkingLevel,
+	UsageReport,
+	WorkspaceProvider,
+} from "./core/types.ts";
+import { createGitWorkspace } from "./core/worktree.ts";
+import { registerCommands } from "./extension/commands.ts";
+import { configReport, doctorReport } from "./extension/doctor.ts";
+import { type DelegateInput, registerTools } from "./extension/tools.ts";
+import { createSubagentUi, DialogQueue } from "./extension/ui-proxy.ts";
+import { TaskBrowser } from "./tui/browser.ts";
+import { NOTE_MESSAGE, RESULT_MESSAGE, type ResultDetails, registerMessageRenderers } from "./tui/renderers.ts";
+import { attachWidget } from "./tui/widget.ts";
+
+export interface OffloadOptions {
+	/** Settings that override the config files (see docs/configuration.md). */
+	config?: Partial<OffloadConfig>;
+	/** Read ~/.pi/agent/offload.json and .pi/offload.json. Default true. */
+	configFiles?: boolean;
+	/** pi's config directory. Default: `getAgentDir()`. */
+	agentDir?: string;
+	/**
+	 * Model/auth runtime for subagents. Default: the main session's runtime, so subagents use the
+	 * same credentials and providers.
+	 */
+	modelRuntime?: ModelRuntime;
+	/** Subagent model: a Model or "provider/id[:thinking]". Overrides flag, env and config. */
+	model?: AnyModel | string;
+	thinkingLevel?: ThinkingLevel;
+	/** How subagent sessions are built (extensions, prompt, UI...). */
+	subagent?: SubagentOptions;
+	/** Replace the session factory (tests, custom runtimes). */
+	createSession?: SessionFactory;
+	/** Worktree provider. Default: git worktrees. `false` disables isolation. */
+	workspace?: WorkspaceProvider | false;
+	/** Text appended to the main system prompt. `false` disables it. */
+	delegationPrompt?: string | false;
+	/** Register /tasks, /steer, /cancel, /offload. Default true. */
+	commands?: boolean;
+	/** Results that finish within this window are delivered as one message. Default 500 ms. */
+	resultBatchMs?: number;
+}
+
+export interface Offload {
+	/** pi extension factory: pass to `pi -e`, a pi package, or `extensionFactories` in the SDK. */
+	extension: ExtensionFactory;
+	/** Direct access for SDK hosts: start, steer, cancel, list, transcript, events. */
+	tasks: TaskManager;
+}
+
+/** Events emitted on `pi.events` (payloads are snapshots). */
+export const OFFLOAD_EVENTS = {
+	created: "offload:created",
+	started: "offload:started",
+	updated: "offload:updated",
+	steered: "offload:steered",
+	finished: "offload:finished",
+	usage: "offload:usage",
+} as const;
+
+const SUBAGENT_MODEL_FLAG = "subagent-model";
+
+export function createOffload(options: OffloadOptions = {}): Offload {
+	const agentDir = options.agentDir ?? options.subagent?.agentDir ?? getAgentDir();
+	let loaded: LoadedConfig = initialConfig(options, agentDir);
+	let agents: AgentCatalog = discoverAgents({ agentDir, cwd: process.cwd(), projectTrusted: false });
+	let parentUi: ExtensionUIContext | undefined;
+	const dialogs = new DialogQueue();
+	const workspace = options.workspace === false ? undefined : (options.workspace ?? createGitWorkspace());
+
+	const cli = cliCapabilityFlags();
+	const sdkFactory = () =>
+		createSdkSessionFactory({
+			agentDir,
+			extensions: cli.noExtensions ? "none" : loaded.config.extensions,
+			mcp: loaded.config.mcp && !cli.noMcp,
+			skills: !cli.noSkills,
+			contextFiles: !cli.noContextFiles,
+			uiContext: (task) => (parentUi ? createSubagentUi(task, () => parentUi, dialogs) : undefined),
+			...options.subagent,
+		});
+	// Built per session, so config loaded at session_start applies.
+	const createSession: SessionFactory = options.createSession ?? ((task, spec, emit) => sdkFactory()(task, spec, emit));
+
+	const tasks = new TaskManager({
+		createSession,
+		workspace,
+		maxConcurrent: loaded.config.maxConcurrent,
+		maxRetained: loaded.config.maxRetained,
+		loadTranscript: (task) => (task.sessionFile ? loadTranscript(task.sessionFile) : []),
+	});
+
+	const extension: ExtensionFactory = (pi: ExtensionAPI) => {
+		const config = () => loaded.config;
+		let sessionDir: string | undefined;
+		let stopWidget: (() => void) | undefined;
+
+		pi.registerFlag(SUBAGENT_MODEL_FLAG, {
+			type: "string",
+			description: "Model for pi-offload subagents: provider/id[:thinking]",
+		});
+
+		/** The configured default model string, highest precedence first. */
+		const configuredModel = (): AnyModel | string | undefined => {
+			const flag = pi.getFlag(SUBAGENT_MODEL_FLAG);
+			return (
+				options.model ??
+				(typeof flag === "string" && flag.trim() ? flag : undefined) ??
+				(process.env.PI_OFFLOAD_SUBAGENT_MODEL?.trim() || undefined) ??
+				config().subagentModel
+			);
+		};
+
+		/** Extensions loaded with `pi -e`, minus this one. */
+		const extensionPaths = (): string[] => {
+			const tools = pi.getAllTools();
+			const self = tools.find((t) => t.name === "delegate")?.sourceInfo.path;
+			const selfPath = self ? path.resolve(self) : undefined;
+			return temporaryExtensionPaths(tools, pi.getCommands()).filter((p) => path.resolve(p) !== selfPath);
+		};
+
+		const applyModel = (spec: TaskSpec, value: AnyModel | string | undefined, ctx: ExtensionContext) => {
+			if (!value) return;
+			if (typeof value !== "string") {
+				spec.model = value;
+				return;
+			}
+			const resolved = resolveModelSpec(value, (p, id) => ctx.modelRegistry.find(p, id));
+			spec.model = resolved.model;
+			if (resolved.thinkingLevel) spec.thinkingLevel = resolved.thinkingLevel;
+		};
+
+		const buildSpec = (ctx: ExtensionContext, input: DelegateInput, agentDef?: AgentDefinition): TaskSpec => {
+			const agentName = input.agent?.trim() || config().defaultAgent;
+			const agent = agentDef ?? findAgent(agents, agentName);
+			if (!agent) {
+				throw new Error(`Unknown agent "${agentName}". Available: ${agents.agents.map((a) => a.name).join(", ")}`);
+			}
+			const c = config();
+			const spec: TaskSpec = {
+				title: input.title,
+				prompt: input.task,
+				cwd: input.cwd ? path.resolve(ctx.cwd, input.cwd) : ctx.cwd,
+				agent: agent.name,
+				model: ctx.model,
+				thinkingLevel: (options.thinkingLevel ?? ctx.thinkingLevel) as ThinkingLevel | undefined,
+				modelRuntime: options.modelRuntime ?? runtimeOf(ctx),
+				tools: agent.tools,
+				systemPrompt: agent.systemPrompt,
+				promptMode: agent.promptMode,
+				maxTurns: agent.maxTurns ?? c.maxTurns,
+				graceTurns: c.graceTurns,
+				timeoutMs: c.timeoutMinutes > 0 ? c.timeoutMinutes * 60_000 : undefined,
+				isolation: input.isolation ?? agent.isolation ?? "none",
+				projectTrusted: ctx.isProjectTrusted(),
+				extensionPaths: config().extensions === "inherit" ? extensionPaths() : [],
+				sessionDir,
+			};
+			// Lowest to highest precedence.
+			applyModel(spec, configuredModel(), ctx);
+			if (agent.model) applyModel(spec, agent.model, ctx);
+			if (agent.thinking) spec.thinkingLevel = agent.thinking;
+			if (input.model) applyModel(spec, input.model, ctx);
+			if (input.thinking) spec.thinkingLevel = input.thinking;
+			if (spec.isolation === "worktree" && !workspace) throw new Error("Worktree isolation is disabled in this host");
+			return spec;
+		};
+
+		/** Spec for continuing a task restored from an earlier session. */
+		const specForRestored =
+			(ctx: ExtensionContext) =>
+			(task: Readonly<Task>): TaskSpec => {
+				const agent = (task.agent && findAgent(agents, task.agent)) || findAgent(agents, "general");
+				const spec = buildSpec(ctx, { title: task.title, task: task.prompt }, agent);
+				spec.cwd = task.cwd;
+				spec.isolation = task.worktree ? "worktree" : "none";
+				if (task.modelLabel) {
+					try {
+						const parsed = parseModelSpec(task.modelLabel);
+						const model = ctx.modelRegistry.find(parsed.provider, parsed.id);
+						if (model) spec.model = model;
+						if (parsed.thinkingLevel) spec.thinkingLevel = parsed.thinkingLevel;
+					} catch {
+						// Keep the current default model.
+					}
+				}
+				return spec;
+			};
+
+		registerTools(pi, {
+			tasks,
+			buildSpec: (ctx, input) => buildSpec(ctx, input),
+			resultMax: () => config().resultMaxChars,
+		});
+		registerMessageRenderers(pi);
+
+		const openBrowser = async (ctx: ExtensionContext, id?: string): Promise<boolean> => {
+			if (ctx.mode !== "tui" || !ctx.hasUI) return false;
+			await ctx.ui.custom<void>((tui, theme, _kb, done) => new TaskBrowser(tasks, tui, theme, () => done(), id), {
+				overlay: true,
+				overlayOptions: { width: "90%", maxHeight: "90%", anchor: "center" },
+			});
+			return true;
+		};
+
+		const doctor = (ctx: ExtensionContext) => {
+			let model: { label?: string; error?: string };
+			try {
+				const spec = buildSpec(ctx, { title: "doctor", task: "" });
+				model = {
+					label: spec.model
+						? `${spec.model.provider}/${spec.model.id}${spec.thinkingLevel ? `:${spec.thinkingLevel}` : ""}`
+						: undefined,
+				};
+			} catch (err) {
+				model = { error: (err as Error).message };
+			}
+			return doctorReport({
+				cwd: ctx.cwd,
+				agentDir,
+				projectTrusted: ctx.isProjectTrusted(),
+				config: loaded,
+				agents,
+				tasks,
+				sharedRuntime: !!(options.modelRuntime ?? runtimeOf(ctx)),
+				model,
+				extensionPaths: config().extensions === "inherit" ? extensionPaths() : [],
+				sessionDir,
+			});
+		};
+
+		if (options.commands !== false) {
+			registerCommands(pi, {
+				tasks,
+				openBrowser: (ctx: ExtensionCommandContext, id) => openBrowser(ctx, id),
+				doctor,
+				configText: () => configReport(loaded),
+				agentsText: () => formatAgentList(agents.agents) || "No agents.",
+			});
+			const shortcut = loaded.config.shortcut.trim();
+			if (shortcut) {
+				pi.registerShortcut(shortcut as Parameters<ExtensionAPI["registerShortcut"]>[0], {
+					description: "Open the pi-offload task browser",
+					handler: async (ctx) => {
+						await openBrowser(ctx);
+					},
+				});
+			}
+		}
+
+		// --- results, notes, usage, persistence --------------------------------------
+
+		/**
+		 * Calls into pi from task events and timers. They can fire after the session ended (an SDK
+		 * host disposed it, or a reload replaced it); pi then throws, and in a timer that would crash
+		 * the process. What cannot be delivered any more is dropped.
+		 */
+		const safe = (fn: () => void) => {
+			try {
+				fn();
+			} catch {
+				// Session gone.
+			}
+		};
+		const emit = (name: string, data: unknown) => safe(() => pi.events.emit(name, data));
+		const snapshot = (task: Task) => ({ ...toRecord(task), activity: task.activity });
+		const persist = (task: Task) => {
+			try {
+				const record = toRecord(task);
+				const max = config().resultMaxChars;
+				if (record.resultText && record.resultText.length > max) record.resultText = record.resultText.slice(0, max);
+				pi.appendEntry(TASK_ENTRY_TYPE, record);
+			} catch {
+				// No session to write to (e.g. between sessions).
+			}
+		};
+
+		let pending: Task[] = [];
+		let batchTimer: NodeJS.Timeout | undefined;
+		const flushResults = () => {
+			batchTimer = undefined;
+			const batch = pending;
+			pending = [];
+			if (!batch.length) return;
+			const max = Math.max(1000, Math.floor(config().resultMaxChars / batch.length));
+			const content = batch.map((t) => resultMessage(t, max)).join("\n\n---\n\n");
+			const details: ResultDetails = { tasks: batch.map((t) => ({ id: t.id, title: t.title, status: t.status })) };
+			const message = { customType: RESULT_MESSAGE, content, display: true, details };
+			// Only user-cancelled tasks: record them, but there is nothing for the agent to do.
+			if (batch.every((t) => t.status === "cancelled")) safe(() => pi.sendMessage(message, { triggerTurn: false }));
+			else safe(() => pi.sendMessage(message, { deliverAs: "steer", triggerTurn: true }));
+		};
+
+		const onCreated = (task: Task) => {
+			emit(OFFLOAD_EVENTS.created, snapshot(task));
+			if (task.status === "queued") persist(task);
+		};
+		const onStarted = (task: Task) => {
+			emit(OFFLOAD_EVENTS.started, snapshot(task));
+			persist(task);
+		};
+		const onUpdate = (task: Task) => emit(OFFLOAD_EVENTS.updated, snapshot(task));
+		const onFinished = (task: Task) => {
+			if (task.resultText && task.resultText.length > config().resultMaxChars) {
+				try {
+					task.resultFile = writeResultFile(task, sessionDir);
+				} catch {
+					task.resultFile = undefined;
+				}
+			}
+			persist(task);
+			emit(OFFLOAD_EVENTS.finished, snapshot(task));
+			if (task.status === "cancelled" && task.cancelledBy === "agent") return; // the agent knows already
+			pending.push(task);
+			batchTimer ??= setTimeout(flushResults, options.resultBatchMs ?? 500);
+		};
+		// Direct steering (/steer, the task browser, tasks.steer() in an SDK host) bypasses the main
+		// agent. A note in its context lets it understand the result. `triggerTurn: false` appends it
+		// now (idle) or after the current turn.
+		const onSteered = (task: Task, message: string, by: Actor) => {
+			emit(OFFLOAD_EVENTS.steered, { task: snapshot(task), message, by });
+			if (by !== "user") return;
+			safe(() =>
+				pi.sendMessage(
+					{
+						customType: NOTE_MESSAGE,
+						content: `[offload] The user sent task ${task.id} a message directly: ${message}`,
+						display: false,
+					},
+					{ triggerTurn: false },
+				),
+			);
+		};
+		const onUsage = (task: Task, report: UsageReport) => {
+			emit(OFFLOAD_EVENTS.usage, { task: task.id, ...report });
+			if (!config().reportUsage) return;
+			safe(() =>
+				pi.appendUsage({
+					kind: "subagent",
+					provider: report.provider,
+					model: report.model,
+					usage: report.usage,
+					note: `${task.id} ${task.title}`,
+				}),
+			);
+		};
+		tasks.on("created", onCreated);
+		tasks.on("started", onStarted);
+		tasks.on("update", onUpdate);
+		tasks.on("finished", onFinished);
+		tasks.on("steered", onSteered);
+		tasks.on("usage", onUsage);
+
+		// --- session lifecycle ---------------------------------------------------------
+
+		pi.on("session_start", async (_event, ctx) => {
+			const trusted = ctx.isProjectTrusted();
+			loaded = mergeOptions(
+				options.configFiles === false
+					? initialConfig({ ...options, configFiles: false }, agentDir)
+					: loadConfig({ agentDir, cwd: ctx.cwd, projectTrusted: trusted }),
+				options,
+			);
+			agents = discoverAgents({ agentDir, cwd: ctx.cwd, projectTrusted: trusted });
+			tasks.configure({ maxConcurrent: config().maxConcurrent, maxRetained: config().maxRetained });
+			parentUi = ctx.hasUI ? ctx.ui : undefined;
+			sessionDir = config().persistSessions ? sessionDirFor(agentDir, ctx.sessionManager.getSessionId()) : undefined;
+
+			// Tasks of this session from before a reload or restart.
+			const latest = new Map<string, Task>();
+			for (const entry of ctx.sessionManager.getEntries()) {
+				if (entry.type === "custom" && entry.customType === TASK_ENTRY_TYPE && entry.data) {
+					const record = entry.data as Task;
+					if (record.id) latest.set(record.id, record);
+				}
+			}
+			const wasActive = [...latest.values()].filter((t) => t.status === "queued" || t.status === "running");
+			const restored = tasks.restore([...latest.values()], specForRestored(ctx));
+			if (wasActive.length && restored.length) {
+				const ids = wasActive.map((t) => t.id).join(", ");
+				pi.sendMessage(
+					{
+						customType: NOTE_MESSAGE,
+						content: `[offload] Background task(s) ${ids} stopped when the previous session ended. They can be continued with task_steer (or /steer <id> <message>).`,
+						display: true,
+					},
+					{ triggerTurn: false },
+				);
+			}
+
+			if (config().persistSessions) void cleanupOldSessions(agentDir, config().sessionRetentionDays).catch(() => {});
+			const problems = [
+				...loaded.diagnostics.map((d) => `${d.file}: ${d.message}`),
+				...agents.diagnostics.map((d) => `${d.file}: ${d.message}`),
+			];
+			if (problems.length && ctx.hasUI)
+				ctx.ui.notify(`pi-offload: ${problems.join("\n")}\nRun /offload doctor for details.`, "warning");
+			if (ctx.mode === "tui" && ctx.hasUI && config().widget) {
+				stopWidget?.();
+				stopWidget = attachWidget(ctx, tasks, { shortcut: config().shortcut });
+			}
+		});
+
+		const delegationPrompt = options.delegationPrompt === undefined ? DELEGATION_PROMPT : options.delegationPrompt;
+		pi.on("before_agent_start", (event) => {
+			if (!delegationPrompt || !config().delegationPrompt) return;
+			const active = tasks.active();
+			const custom = agents.agents.filter((a) => a.name !== "general");
+			const agentList = custom.length
+				? `\n\nAgents for \`delegate\` (parameter \`agent\`):\n${formatAgentList(agents.agents)}`
+				: "";
+			const status = active.length
+				? `\n\nBackground tasks right now:\n${active.map((t) => `- ${taskLine(t)}`).join("\n")}`
+				: "";
+			return { systemPrompt: `${event.systemPrompt}\n\n${delegationPrompt}${agentList}${status}` };
+		});
+
+		pi.on("session_shutdown", async () => {
+			stopWidget?.();
+			stopWidget = undefined;
+			parentUi = undefined;
+			clearTimeout(batchTimer);
+			batchTimer = undefined;
+			pending = [];
+			tasks.off("created", onCreated);
+			tasks.off("started", onStarted);
+			tasks.off("update", onUpdate);
+			tasks.off("finished", onFinished);
+			tasks.off("steered", onSteered);
+			tasks.off("usage", onUsage);
+			await tasks.shutdown();
+		});
+	};
+
+	return { extension, tasks };
+}
+
+function initialConfig(options: OffloadOptions, agentDir: string): LoadedConfig {
+	const base: LoadedConfig =
+		options.configFiles === false
+			? {
+					config: { ...DEFAULT_CONFIG },
+					sources: Object.fromEntries(
+						Object.keys(DEFAULT_CONFIG).map((k) => [k, "default"]),
+					) as LoadedConfig["sources"],
+					files: { global: path.join(agentDir, "offload.json") },
+					diagnostics: [],
+				}
+			: loadConfig({ agentDir, cwd: process.cwd(), projectTrusted: false });
+	return mergeOptions(base, options);
+}
+
+function mergeOptions(loaded: LoadedConfig, options: OffloadOptions): LoadedConfig {
+	if (!options.config) return loaded;
+	const config = { ...loaded.config };
+	const sources = { ...loaded.sources };
+	for (const [key, value] of Object.entries(options.config)) {
+		if (value === undefined) continue;
+		(config as Record<string, unknown>)[key] = value;
+		sources[key as keyof OffloadConfig] = "options";
+	}
+	return { ...loaded, config, sources };
+}

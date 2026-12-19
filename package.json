@@ -1,48 +1,95 @@
 {
-  "name": "pi-dispatch",
-  "version": "0.1.0",
-  "description": "pi extension: hand work to in-process SDK subagents so the main agent stays responsive, and steer/cancel them while they run.",
-  "type": "module",
-  "license": "MIT",
-  "keywords": [
-    "pi-package",
-    "pi-extension",
-    "subagents"
-  ],
-  "main": "./src/index.ts",
-  "exports": {
-    ".": "./src/index.ts"
-  },
-  "files": [
-    "src",
-    "README.md"
-  ],
-  "pi": {
-    "extensions": [
-      "./src/index.ts"
-    ]
-  },
-  "scripts": {
-    "typecheck": "tsc --noEmit -p .",
-    "test": "vitest run",
-    "demo:sdk": "tsx demo/sdk-host.ts",
-    "demo:tui": "cd demo/playground && node --env-file-if-exists=../../.env ../../node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js -e ../../src/index.ts --model ${PI_DISPATCH_MODEL:-google/gemini-flash-latest}",
-    "demo:reset": "git checkout -- demo/playground && git clean -fdq demo/playground"
-  },
-  "peerDependencies": {
-    "@earendil-works/pi-coding-agent": "*",
-    "@earendil-works/pi-ai": "*",
-    "@earendil-works/pi-tui": "*",
-    "typebox": "*"
-  },
-  "devDependencies": {
-    "@earendil-works/pi-coding-agent": "^1.10.0",
-    "@types/node": "^26.6.12",
-    "tsx": "^4.23.16",
-    "typescript": "^7.1.2",
-    "vitest": "^5.1.2",
-    "@earendil-works/pi-ai": "1.10.0",
-    "@earendil-works/pi-tui": "1.10.0",
-    "typebox": "1.3.27"
-  }
+	"name": "pi-offload",
+	"version": "0.2.0",
+	"description": "Background subagents for pi: the main agent hands work to in-process SDK subagents with the same tools, extensions and MCP servers, and you steer, cancel or continue them while they run.",
+	"type": "module",
+	"license": "MIT",
+	"author": "Jonathan Hornung",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/JohnnyTheTank/pi-offload.git"
+	},
+	"homepage": "https://github.com/JohnnyTheTank/pi-offload#readme",
+	"bugs": {
+		"url": "https://github.com/JohnnyTheTank/pi-offload/issues"
+	},
+	"keywords": [
+		"pi-package",
+		"pi-extension",
+		"pi",
+		"pi-coding-agent",
+		"subagents",
+		"background-agents",
+		"delegation",
+		"steering",
+		"mcp",
+		"git-worktree"
+	],
+	"engines": {
+		"node": ">=22.19.0"
+	},
+	"main": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js"
+		},
+		"./package.json": "./package.json"
+	},
+	"files": [
+		"src",
+		"dist",
+		"docs",
+		"schema",
+		"CHANGELOG.md",
+		"README.md",
+		"LICENSE"
+	],
+	"pi": {
+		"extensions": [
+			"./src/index.ts"
+		],
+		"image": "https://raw.githubusercontent.com/JohnnyTheTank/pi-offload/main/docs/assets/banner.png"
+	},
+	"scripts": {
+		"build": "rm -rf dist && tsc -p tsconfig.build.json",
+		"typecheck": "tsc --noEmit -p .",
+		"lint": "biome check .",
+		"format": "biome check --write .",
+		"test": "vitest run",
+		"test:watch": "vitest",
+		"test:coverage": "vitest run --coverage",
+		"test:live": "tsx test/live/live.ts",
+		"check": "npm run lint && npm run typecheck && npm run test:coverage",
+		"check:package": "npm run build && publint && npm pack --dry-run",
+		"schema": "tsx scripts/write-schema.ts",
+		"prepack": "npm run build",
+		"demo:sdk": "tsx demo/sdk-host.ts",
+		"demo:tui": "cd demo/playground && node --env-file-if-exists=../../.env ../../node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js -e ../../src/index.ts --model ${PI_OFFLOAD_MODEL:-google/gemini-flash-latest}",
+		"demo:reset": "git checkout -- demo/playground && git clean -fdq demo/playground"
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-ai": "*",
+		"@earendil-works/pi-coding-agent": "*",
+		"@earendil-works/pi-tui": "*",
+		"typebox": "*"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "^2.6.11",
+		"@earendil-works/pi-ai": "1.10.0",
+		"@earendil-works/pi-coding-agent": "^1.10.0",
+		"@earendil-works/pi-tui": "1.10.0",
+		"@types/node": "^26.6.12",
+		"@vitest/coverage-v8": "^5.1.2",
+		"publint": "^0.3.25",
+		"tsx": "^4.23.16",
+		"typebox": "1.3.27",
+		"typescript": "^7.1.2",
+		"vitest": "^5.1.2"
+	},
+	"publishConfig": {
+		"access": "public",
+		"provenance": true
+	}
 }

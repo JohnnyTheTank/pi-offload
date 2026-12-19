@@ -1,0 +1,113 @@
+/** Plain-text formatting of tasks, shared by tools, commands, the widget and SDK hosts. */
+import type { Task, TaskStatus } from "./types.ts";
+
+export function formatDuration(ms: number): string {
+	const s = Math.max(0, Math.round(ms / 1000));
+	if (s < 60) return `${s}s`;
+	const m = Math.floor(s / 60);
+	if (m < 60) return `${m}m${String(s % 60).padStart(2, "0")}s`;
+	return `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}m`;
+}
+
+export function elapsed(task: Readonly<Task>, now = Date.now()): string {
+	if (!task.startedAt) return "0s";
+	return formatDuration((task.endedAt ?? now) - task.startedAt);
+}
+
+export function formatTokens(n: number): string {
+	if (n < 1000) return String(n);
+	if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k`;
+	return `${(n / 1_000_000).toFixed(1)}M`;
+}
+
+export function formatCost(usd: number): string {
+	if (!usd) return "";
+	return usd < 0.01 ? `$${usd.toFixed(4)}` : `$${usd.toFixed(2)}`;
+}
+
+/** Shortens text to `max` characters and says how much was cut. */
+export function truncate(text: string, max: number): string {
+	if (text.length <= max) return text;
+	const keep = Math.max(0, max - 40);
+	return `${text.slice(0, keep).trimEnd()}\n…[truncated ${text.length - keep} chars]`;
+}
+
+export function oneLine(text: string, max = 80): string {
+	const line = text.replace(/\s+/g, " ").trim();
+	return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+}
+
+const ICON: Record<TaskStatus, string> = {
+	queued: "○",
+	running: "◐",
+	done: "✓",
+	failed: "✗",
+	cancelled: "⊘",
+	interrupted: "◌",
+};
+
+export function statusIcon(status: TaskStatus): string {
+	return ICON[status];
+}
+
+/** One line per task, for lists and the widget. */
+export function taskLine(task: Readonly<Task>, now = Date.now()): string {
+	const agent = task.agent && task.agent !== "general" ? ` [${task.agent}]` : "";
+	const parts = [
+		`${statusIcon(task.status)} ${task.id}${agent} ${oneLine(task.title, 40)}`,
+		`${task.status} ${elapsed(task, now)}`,
+	];
+	if (task.activity) parts.push(oneLine(task.activity, 60));
+	return parts.join(" · ");
+}
+
+export function usageLine(task: Readonly<Task>): string {
+	const cost = formatCost(task.usage.cost);
+	return `turns ${task.turns} · tools ${task.toolCalls} · tokens ${formatTokens(task.usage.input)} in / ${formatTokens(task.usage.output)} out${cost ? ` · ${cost}` : ""}`;
+}
+
+export function taskDetail(task: Readonly<Task>, resultMax = 4000): string {
+	const lines = [
+		`${task.id}: ${task.title}`,
+		`status: ${task.status} (${elapsed(task)})${task.agent ? ` · agent ${task.agent}` : ""}${task.modelLabel ? ` · model ${task.modelLabel}` : ""}`,
+		`cwd: ${task.cwd}`,
+		usageLine(task),
+	];
+	if (task.worktree)
+		lines.push(`worktree: branch ${task.worktree.branch}${task.worktree.removed ? "" : ` at ${task.worktree.path}`}`);
+	if (task.activity) lines.push(`now: ${oneLine(task.activity, 120)}`);
+	if (task.steers.length) lines.push(`messages: ${task.steers.map((s) => oneLine(s, 60)).join(" | ")}`);
+	if (task.error) lines.push(`error: ${task.error}`);
+	if (task.resultText) lines.push("", "result:", truncate(task.resultText, resultMax));
+	if (task.resultFile) lines.push(`full result: ${task.resultFile}`);
+	return lines.join("\n");
+}
+
+export function formatTaskList(tasks: readonly Readonly<Task>[]): string {
+	if (!tasks.length) return "No tasks.";
+	const now = Date.now();
+	return tasks.map((t) => taskLine(t, now)).join("\n");
+}
+
+/** Summary of a worktree branch for result messages. */
+export function worktreeSummary(task: Readonly<Task>): string | undefined {
+	const wt = task.worktree;
+	if (!wt) return undefined;
+	if (!wt.commits) return `Worktree: no changes (branch ${wt.branch} was removed).`;
+	const stat = wt.diffstat ? `\n${wt.diffstat.trim()}` : "";
+	return `Worktree: ${wt.commits} commit(s) on branch \`${wt.branch}\` (based on ${wt.base.slice(0, 10)}). Review with \`git diff ${wt.base.slice(0, 10)}...${wt.branch}\`, merge with \`git merge ${wt.branch}\`.${stat}`;
+}
+
+/** Content of the message that reports a finished run to the main agent. */
+export function resultMessage(task: Readonly<Task>, resultMax: number): string {
+	const head = `[offload] Task ${task.id} "${task.title}" ${task.status} after ${elapsed(task)} (${task.turns} turns, ${task.toolCalls} tool calls${task.usage.cost ? `, ${formatCost(task.usage.cost)}` : ""}).`;
+	const body: string[] = [head];
+	if (task.error) body.push(`Error: ${task.error}`);
+	if (task.status === "cancelled") body.push(`Cancelled by ${task.cancelledBy ?? "user"}.`);
+	const wt = worktreeSummary(task);
+	if (wt) body.push(wt);
+	if (task.resultText) body.push("", truncate(task.resultText, resultMax));
+	else if (task.status === "done") body.push("(The subagent gave no final text.)");
+	if (task.resultFile) body.push("", `Full result: ${task.resultFile}`);
+	return body.join("\n");
+}

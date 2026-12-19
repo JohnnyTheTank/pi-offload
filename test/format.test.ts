@@ -1,0 +1,92 @@
+import { describe, expect, it } from "vitest";
+import {
+	formatCost,
+	formatDuration,
+	formatTaskList,
+	formatTokens,
+	oneLine,
+	resultMessage,
+	taskDetail,
+	taskLine,
+	truncate,
+} from "../src/core/format.ts";
+import type { Task } from "../src/core/types.ts";
+
+const task = (extra: Partial<Task> = {}): Task => ({
+	id: "t1",
+	title: "Fix the build",
+	prompt: "fix it",
+	cwd: "/repo",
+	status: "done",
+	createdAt: 0,
+	startedAt: 1000,
+	endedAt: 76_000,
+	toolCalls: 4,
+	turns: 3,
+	usage: { input: 12_345, output: 678, cost: 0.0123 },
+	runs: 1,
+	steers: [],
+	...extra,
+});
+
+describe("format", () => {
+	it("formats numbers", () => {
+		expect([formatDuration(4_000), formatDuration(75_000), formatDuration(3_725_000)]).toEqual([
+			"4s",
+			"1m15s",
+			"1h02m",
+		]);
+		expect([formatTokens(999), formatTokens(1_500), formatTokens(12_345), formatTokens(2_500_000)]).toEqual([
+			"999",
+			"1.5k",
+			"12k",
+			"2.5M",
+		]);
+		expect([formatCost(0), formatCost(0.004), formatCost(1.234)]).toEqual(["", "$0.0040", "$1.23"]);
+	});
+
+	it("shortens text", () => {
+		expect(oneLine("a\n  b\tc", 10)).toBe("a b c");
+		expect(oneLine("abcdefghijk", 5)).toBe("abcd…");
+		const long = "x".repeat(200);
+		expect(truncate(long, 100)).toMatch(/…\[truncated 140 chars\]$/);
+		expect(truncate("short", 100)).toBe("short");
+	});
+
+	it("describes tasks", () => {
+		expect(taskLine(task({ agent: "scout" }))).toBe("✓ t1 [scout] Fix the build · done 1m15s");
+		expect(
+			taskLine(task({ agent: "general", status: "running", endedAt: undefined, activity: "bash npm test" }), 11_000),
+		).toBe("◐ t1 Fix the build · running 10s · bash npm test");
+		expect(formatTaskList([])).toBe("No tasks.");
+		const detail = taskDetail(task({ resultText: "All green", steers: ["use pnpm"], modelLabel: "a/b:low" }));
+		expect(detail).toContain("model a/b:low");
+		expect(detail).toContain("tokens 12k in / 678 out · $0.01");
+		expect(detail).toContain("messages: use pnpm");
+		expect(detail).toContain("All green");
+	});
+
+	it("builds result messages", () => {
+		const done = resultMessage(
+			task({
+				resultText: "Fixed it",
+				worktree: {
+					repoRoot: "/r",
+					path: "/w",
+					branch: "offload/t1-fix",
+					base: "0123456789abcdef",
+					commits: 2,
+					diffstat: " a | 1 +",
+				},
+			}),
+			1000,
+		);
+		expect(done).toMatch(/^\[offload\] Task t1 "Fix the build" done after 1m15s \(3 turns, 4 tool calls, \$0\.01\)\./);
+		expect(done).toContain("2 commit(s) on branch `offload/t1-fix`");
+		expect(done).toContain("git merge offload/t1-fix");
+		expect(resultMessage(task({ status: "cancelled", cancelledBy: "user" }), 100)).toContain("Cancelled by user.");
+		expect(resultMessage(task({ status: "failed", error: "boom" }), 100)).toContain("Error: boom");
+		expect(resultMessage(task(), 100)).toContain("gave no final text");
+		expect(resultMessage(task({ resultFile: "/tmp/r.md", resultText: "x" }), 100)).toContain("Full result: /tmp/r.md");
+	});
+});

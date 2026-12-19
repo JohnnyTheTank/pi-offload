@@ -1,22 +1,66 @@
+/**
+ * pi-offload: hand work to background subagents (in-process pi SDK sessions) so the main agent
+ * stays responsive, and steer, cancel or continue them while they run.
+ *
+ * Default export: the extension for `pi -e`, pi packages and ~/.pi/agent/extensions.
+ * Named exports: `createOffload()` and the UI-free core for custom SDK hosts.
+ */
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { createDispatch } from "./dispatch.ts";
+import { createOffload } from "./offload.ts";
 
-export { createDispatch, type Dispatch, type DispatchOptions } from "./dispatch.ts";
-export { DELEGATION_PROMPT, SUBAGENT_PROMPT, formatTaskList, taskDetail, taskLine } from "./prompt.ts";
-export { parseModelSpec, resolveModelSpec, THINKING_LEVELS } from "./model-spec.ts";
-export { createSdkSessionFactory, type SubagentOptions } from "./subagent-session.ts";
 export {
-	type SessionFactory,
-	type SubagentEvent,
-	type SubagentHandle,
-	type Task,
+	type AgentCatalog,
+	type AgentDefinition,
+	BUILTIN_AGENTS,
+	discoverAgents,
+	parseAgentFile,
+} from "./core/agents.ts";
+export {
+	cliBuiltinExtensions,
+	createSdkSessionFactory,
+	isOffloadExtension,
+	type SubagentOptions,
+	wrapSession,
+} from "./core/child-session.ts";
+export {
+	ConfigSchema,
+	DEFAULT_CONFIG,
+	type LoadedConfig,
+	loadConfig,
+	type OffloadConfig,
+	validateConfig,
+} from "./core/config.ts";
+export { formatTaskList, resultMessage, taskDetail, taskLine } from "./core/format.ts";
+export { parseModelSpec, resolveModelSpec, THINKING_LEVELS } from "./core/model-spec.ts";
+export { DELEGATION_PROMPT, SUBAGENT_PROMPT } from "./core/prompts.ts";
+export {
+	isActive,
+	TaskError,
 	TaskManager,
+	type TaskManagerEvents,
 	type TaskManagerOptions,
-	type TaskSpec,
-	type TaskStatus,
-} from "./task-manager.ts";
+	toRecord,
+} from "./core/task-manager.ts";
+export type {
+	Actor,
+	Isolation,
+	SessionFactory,
+	SubagentEvent,
+	SubagentHandle,
+	Task,
+	TaskSpec,
+	TaskStatus,
+	TaskUsage,
+	ThinkingLevel,
+	TranscriptEntry,
+	UsageReport,
+	WorkspaceProvider,
+	WorktreeInfo,
+} from "./core/types.ts";
+export { createGitWorkspace, type GitWorkspaceOptions } from "./core/worktree.ts";
+export { createOffload, OFFLOAD_EVENTS, type Offload, type OffloadOptions } from "./offload.ts";
 
-/** Default export for `pi -e`, pi packages and ~/.pi/agent/extensions: one dispatcher per session. */
-export default function piDispatch(pi: ExtensionAPI): void {
-	createDispatch().extension(pi);
+/** One offload instance per pi session. */
+export default function piOffload(pi: ExtensionAPI): void {
+	createOffload().extension(pi);
 }

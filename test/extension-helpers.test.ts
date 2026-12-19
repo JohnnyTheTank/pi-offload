@@ -1,0 +1,76 @@
+import path from "node:path";
+import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
+import { describe, expect, it, vi } from "vitest";
+import { cliCapabilityFlags, runtimeOf, temporaryExtensionPaths } from "../src/core/compat.ts";
+import type { Task } from "../src/core/types.ts";
+import { createSubagentUi, DialogQueue } from "../src/extension/ui-proxy.ts";
+
+describe("subagent UI proxy", () => {
+	const task = { id: "t2", title: "Deploy" } as Task;
+
+	it("forwards dialogs with a task label, one at a time", async () => {
+		const order: string[] = [];
+		let release!: () => void;
+		const parent = {
+			confirm: vi.fn(async (title: string) => {
+				order.push(`start ${title}`);
+				await new Promise<void>((r) => (release = r));
+				order.push(`end ${title}`);
+				return true;
+			}),
+			select: vi.fn(async (title: string) => {
+				order.push(`select ${title}`);
+				return "b";
+			}),
+			notify: vi.fn(),
+		} as unknown as ExtensionUIContext;
+		const ui = createSubagentUi(task, () => parent, new DialogQueue());
+		const a = ui.confirm("Allow?", "rm -rf build");
+		const b = ui.select("Pick", ["a", "b"]);
+		await vi.waitFor(() => expect(order).toEqual(["start [t2 Deploy] Allow?"]));
+		release();
+		expect(await a).toBe(true);
+		expect(await b).toBe("b");
+		expect(order).toEqual(["start [t2 Deploy] Allow?", "end [t2 Deploy] Allow?", "select [t2 Deploy] Pick"]);
+		ui.notify("connected", "info");
+		expect(parent.notify).toHaveBeenCalledWith("[t2 Deploy] connected", "info");
+	});
+
+	it("answers like print mode without a UI and ignores screen changes", async () => {
+		const ui = createSubagentUi(task, () => undefined, new DialogQueue());
+		expect(await ui.confirm("x", "y")).toBe(false);
+		expect(await ui.input("x")).toBeUndefined();
+		expect(() => ui.setWidget("k", ["x"])).not.toThrow();
+		expect(ui.getEditorText()).toBe("");
+	});
+});
+
+describe("compat", () => {
+	it("finds the main session's model runtime", () => {
+		const runtime = { getModel: () => undefined };
+		expect(runtimeOf({ modelRegistry: { runtime } } as never)).toBe(runtime);
+		expect(runtimeOf({ modelRegistry: {} } as never)).toBeUndefined();
+	});
+
+	it("collects extensions loaded only for this run", () => {
+		const tools = [
+			{ sourceInfo: { path: "/ext/a.ts", scope: "temporary" } },
+			{ sourceInfo: { path: "/ext/b.ts", scope: "user" } },
+			{ sourceInfo: { path: "<inline>", scope: "temporary" } },
+		];
+		const argv = ["node", "pi", "-e", "./c.ts", "--extension", "npm:some-pkg", "-e", "/ext/a.ts"];
+		expect(temporaryExtensionPaths(tools, [], argv, "/work")).toEqual([
+			path.resolve("/ext/a.ts"),
+			path.resolve("/work/c.ts"),
+		]);
+	});
+
+	it("reads the CLI flags that turn capabilities off", () => {
+		expect(cliCapabilityFlags(["pi", "--no-mcp", "-ns"])).toEqual({
+			noExtensions: false,
+			noMcp: true,
+			noSkills: true,
+			noContextFiles: false,
+		});
+	});
+});

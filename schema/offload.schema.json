@@ -1,0 +1,93 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "https://raw.githubusercontent.com/JohnnyTheTank/pi-offload/main/schema/offload.schema.json",
+	"title": "pi-offload settings (offload.json)",
+	"type": "object",
+	"properties": {
+		"$schema": {
+			"type": "string"
+		},
+		"subagentModel": {
+			"type": "string",
+			"description": "Default subagent model, \"provider/id[:thinking]\". Default: the main model."
+		},
+		"defaultAgent": {
+			"type": "string",
+			"description": "Agent used when delegate names none. Default \"general\"."
+		},
+		"maxConcurrent": {
+			"type": "integer",
+			"minimum": 1,
+			"maximum": 64,
+			"description": "Subagents running at once."
+		},
+		"maxRetained": {
+			"type": "integer",
+			"minimum": 0,
+			"description": "Finished sessions kept loaded."
+		},
+		"maxTurns": {
+			"type": "integer",
+			"minimum": 0,
+			"description": "Turns per run before wrap-up; 0 = unlimited."
+		},
+		"graceTurns": {
+			"type": "integer",
+			"minimum": 0,
+			"description": "Turns after the wrap-up request before abort."
+		},
+		"timeoutMinutes": {
+			"type": "number",
+			"minimum": 0,
+			"description": "Wall-clock limit per run; 0 = none."
+		},
+		"resultMaxChars": {
+			"type": "integer",
+			"minimum": 500,
+			"description": "Result characters put into context."
+		},
+		"reportUsage": {
+			"type": "boolean",
+			"description": "Count subagent usage in the session totals."
+		},
+		"persistSessions": {
+			"type": "boolean",
+			"description": "Save subagent sessions so tasks survive restarts."
+		},
+		"sessionRetentionDays": {
+			"type": "number",
+			"minimum": 0,
+			"description": "Delete saved sessions after N days."
+		},
+		"extensions": {
+			"anyOf": [
+				{
+					"type": "string",
+					"const": "inherit"
+				},
+				{
+					"type": "string",
+					"const": "none"
+				}
+			],
+			"description": "\"inherit\": subagents load the same extensions as the main agent. \"none\": only built-in tools."
+		},
+		"mcp": {
+			"type": "boolean",
+			"description": "Connect MCP servers in subagents."
+		},
+		"delegationPrompt": {
+			"type": "boolean",
+			"description": "Add the delegation rules to the main prompt."
+		},
+		"widget": {
+			"type": "boolean",
+			"description": "Show running tasks above the editor."
+		},
+		"shortcut": {
+			"type": "string",
+			"description": "Key that opens the task browser; \"\" disables it."
+		}
+	},
+	"additionalProperties": false
+}

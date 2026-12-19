@@ -1,0 +1,167 @@
+/**
+ * Shared types of the UI-free core. Nothing here depends on pi's TUI.
+ */
+import type { Api, Model, Usage } from "@earendil-works/pi-ai";
+import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
+
+export type AnyModel = Model<Api>;
+export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+
+/**
+ * `interrupted`: the task was running when its parent session ended (reload, quit, switch).
+ * It can be continued like a finished task if its session was saved.
+ */
+export type TaskStatus = "queued" | "running" | "done" | "failed" | "cancelled" | "interrupted";
+
+/** Who caused an action: the main agent through a tool, or the user/host directly. */
+export type Actor = "agent" | "user";
+
+export type Isolation = "none" | "worktree";
+
+/** Everything needed to start (or resume) one subagent session. */
+export interface TaskSpec {
+	/** Short label shown in lists. */
+	title: string;
+	/** Full, self-contained instructions for the subagent. */
+	prompt: string;
+	/** Working directory. With worktree isolation this is replaced by the matching worktree path. */
+	cwd: string;
+	/** Name of the agent definition, if one was used. */
+	agent?: string;
+	model?: AnyModel;
+	thinkingLevel?: ThinkingLevel;
+	/** Model/auth runtime shared with the main session. */
+	modelRuntime?: ModelRuntime;
+	/** Tool allowlist. Undefined: the same defaults the main agent gets from settings. */
+	tools?: string[];
+	/** Agent-specific system prompt. */
+	systemPrompt?: string;
+	/** `append` (default): added after the subagent prompt. `replace`: used instead of it. */
+	promptMode?: "append" | "replace";
+	/** Turns (assistant messages) per run before a wrap-up request. 0 or undefined: unlimited. */
+	maxTurns?: number;
+	/** Extra turns after the wrap-up request before the run is aborted. Default 3. */
+	graceTurns?: number;
+	/** Wall-clock limit per run. 0 or undefined: none. */
+	timeoutMs?: number;
+	isolation?: Isolation;
+	/** Trust state of the project, as the main session sees it. Undefined: trusted. */
+	projectTrusted?: boolean;
+	/** Extensions the main session loaded only for this run (`pi -e`), passed on to subagents. */
+	extensionPaths?: string[];
+	/** Directory for persisted subagent sessions. Undefined: in memory only. */
+	sessionDir?: string;
+	/** Session file to resume. */
+	sessionFile?: string;
+}
+
+export interface TaskUsage {
+	/** Prompt tokens, including cache reads and writes. */
+	input: number;
+	output: number;
+	/** USD, as reported by the provider catalog. */
+	cost: number;
+}
+
+export interface WorktreeInfo {
+	/** Root of the main repository. */
+	repoRoot: string;
+	/** Path of the worktree. */
+	path: string;
+	branch: string;
+	/** Commit the branch started from. */
+	base: string;
+	/** The worktree directory was removed (the branch may still exist). */
+	removed?: boolean;
+	/** Commits on the branch beyond `base`, as of the last check. */
+	commits?: number;
+	/** `git diff --stat` of the branch against `base`, as of the last check. */
+	diffstat?: string;
+}
+
+export interface Task {
+	id: string;
+	title: string;
+	prompt: string;
+	/** Working directory the task was given (the main checkout, also with worktree isolation). */
+	cwd: string;
+	agent?: string;
+	/** "provider/id[:thinking]" of the model, if known. */
+	modelLabel?: string;
+	status: TaskStatus;
+	createdAt: number;
+	startedAt?: number;
+	endedAt?: number;
+	/** One line describing what the subagent is doing right now. */
+	activity?: string;
+	toolCalls: number;
+	/** Assistant messages over all runs. */
+	turns: number;
+	usage: TaskUsage;
+	/** Final assistant text of the last run. */
+	resultText?: string;
+	/** File with the full result, when it was too long for the main context. */
+	resultFile?: string;
+	error?: string;
+	cancelledBy?: Actor;
+	/** Runs started (1 + continuations). */
+	runs: number;
+	/** Messages sent to the task after it was created (steers and continuations). */
+	steers: string[];
+	/** Saved session of the subagent, if persisted. */
+	sessionFile?: string;
+	worktree?: WorktreeInfo;
+}
+
+export type TranscriptEntry =
+	| { kind: "prompt" | "steer" | "continue"; text: string; at: number }
+	| { kind: "assistant"; text: string; at: number }
+	| { kind: "tool"; name: string; summary: string; at: number }
+	| { kind: "tool_result"; name: string; isError: boolean; text: string; at: number }
+	| { kind: "info" | "error"; text: string; at: number };
+
+/** Usage of one subagent model call, for roll-up into the main session. */
+export interface UsageReport {
+	provider: string;
+	model: string;
+	usage: Usage;
+}
+
+/** Events a subagent session reports to the manager. */
+export type SubagentEvent =
+	| { type: "turn"; text: string; usage?: UsageReport }
+	| { type: "tool_start"; name: string; summary: string }
+	| { type: "tool_end"; name: string; isError: boolean; text: string }
+	| { type: "retry"; text: string }
+	| { type: "error"; text: string }
+	| { type: "settled"; aborted: boolean; text?: string; error?: string };
+
+/** Minimal control surface of one subagent session. */
+export interface SubagentHandle {
+	/** Start a run, or continue a finished one. Settles independently of the `settled` event. */
+	prompt(text: string): Promise<unknown>;
+	/** Inject a message into the running run. */
+	steer(text: string): Promise<unknown>;
+	/** Abort the current run; resolves when idle. */
+	abort(): Promise<void>;
+	/** Shut down extensions (MCP connections...) and free the session. */
+	dispose(): Promise<void> | void;
+	/** Session file, when the session is persisted. */
+	readonly sessionFile?: string;
+}
+
+export type SessionFactory = (
+	task: Readonly<Task>,
+	spec: TaskSpec,
+	emit: (event: SubagentEvent) => void,
+) => Promise<SubagentHandle>;
+
+/** Prepares and cleans up isolated working copies (git worktrees). */
+export interface WorkspaceProvider {
+	/** Create a worktree, or recreate it from `existing.branch`. Returns the cwd to use and the info. */
+	acquire(task: Readonly<Task>, cwd: string, existing?: WorktreeInfo): Promise<{ cwd: string; info: WorktreeInfo }>;
+	/** After a run: commit changes on the branch and update commits/diffstat. */
+	afterRun(task: Readonly<Task>, info: WorktreeInfo): Promise<WorktreeInfo>;
+	/** Remove the worktree directory. The branch is kept if it has commits, deleted otherwise. */
+	release(info: WorktreeInfo): Promise<WorktreeInfo>;
+}

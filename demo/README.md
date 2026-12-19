@@ -11,10 +11,10 @@ cp .env.example .env    # GEMINI_API_KEY=… eintragen (die Datei ist git-ignori
 
 Modelle wählst du im Format `provider/id[:thinking]`, entweder in `.env` oder direkt vor dem Befehl:
 
-| Variable | für | Standard |
-|---|---|---|
-| `PI_DISPATCH_MODEL` | Hauptagent (`demo:sdk`) | `google/gemini-flash-latest:low` |
-| `PI_DISPATCH_SUBAGENT_MODEL` | Subagents (`demo:sdk` und `demo:tui`) | wie Hauptagent |
+| Variable                     | für                                   | Standard                         |
+| ---------------------------- | ------------------------------------- | -------------------------------- |
+| `PI_DISPATCH_MODEL`          | Hauptagent (`demo:sdk`)               | `google/gemini-flash-latest:low` |
+| `PI_DISPATCH_SUBAGENT_MODEL` | Subagents (`demo:sdk` und `demo:tui`) | wie Hauptagent                   |
 
 ```bash
 PI_DISPATCH_MODEL=google/gemini-4-neon:high PI_DISPATCH_SUBAGENT_MODEL=anthropic/claude-sonnet-5-5:medium npm run demo:sdk
@@ -26,14 +26,14 @@ Jeder Provider braucht seinen Key in `.env` (`GEMINI_API_KEY`, `ANTHROPIC_API_KE
 
 [`sdk-host.ts`](sdk-host.ts) ist ein Mini-Terminal um eine pi-`AgentSession`, ganz ohne pi-TUI. Er zeigt, wie man die Erweiterung über `extensionFactories` einbindet und `dispatch.tasks` direkt steuert.
 
-| Eingabe | Wirkung |
-|---|---|
-| normaler Text | an den Hauptagent; läuft er gerade, wird der Text als Steer-Nachricht eingespeist |
-| `/tasks [id]` | Liste bzw. Details mit Ergebnis |
-| `/steer <id> <text>` | Task umlenken bzw. fortsetzen |
-| `/cancel <id\|all>` | abbrechen |
-| `/stop` | aktuellen Turn des Hauptagenten abbrechen |
-| `/quit` | beenden |
+| Eingabe              | Wirkung                                                                           |
+| -------------------- | --------------------------------------------------------------------------------- |
+| normaler Text        | an den Hauptagent; läuft er gerade, wird der Text als Steer-Nachricht eingespeist |
+| `/tasks [id]`        | Liste bzw. Details mit Ergebnis                                                   |
+| `/steer <id> <text>` | Task umlenken bzw. fortsetzen                                                     |
+| `/cancel <id\|all>`  | abbrechen                                                                         |
+| `/stop`              | aktuellen Turn des Hauptagenten abbrechen                                         |
+| `/quit`              | beenden                                                                           |
 
 ## 2. pi-TUI (`npm run demo:tui`)
 

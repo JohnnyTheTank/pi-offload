@@ -15,7 +15,7 @@ import {
 	SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createDispatch, type Dispatch } from "../src/index.ts";
+import { createOffload, type Offload } from "../src/index.ts";
 
 const WAIT = { timeout: 10_000, interval: 20 };
 
@@ -33,18 +33,18 @@ function gate() {
 
 const lastAssistantText = (s: AgentSession) => s.getLastAssistantText() ?? "";
 
-describe("pi-dispatch with the real SDK", () => {
+describe("pi-offload with the real SDK", () => {
 	let dir: string;
 	let main: AgentSession;
-	let dispatch: Dispatch;
+	let offload: Offload;
 	let subCalls: string[];
 	let subModels: string[];
 	let runtime: ModelRuntime;
-	let loaderFor: (d: Dispatch) => Promise<DefaultResourceLoader>;
+	let loaderFor: (d: Offload) => Promise<DefaultResourceLoader>;
 	let g: ReturnType<typeof gate>;
 
 	beforeEach(async () => {
-		dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-dispatch-test-"));
+		dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-offload-test-"));
 		subCalls = [];
 		subModels = [];
 		g = gate();
@@ -61,7 +61,8 @@ describe("pi-dispatch with the real SDK", () => {
 				return fauxAssistantMessage("sub result: red");
 			}
 			if (last.includes('"toolResult"')) return fauxAssistantMessage("Started it, I'll report back.");
-			if (last.includes("[dispatch] Task")) return fauxAssistantMessage(`Summary: ${last.includes("blue") ? "blue" : "red"}`);
+			if (last.includes("[offload] Task"))
+				return fauxAssistantMessage(`Summary: ${last.includes("blue") ? "blue" : "red"}`);
 			if (last.includes("quick question")) return fauxAssistantMessage("quick answer");
 			return fauxAssistantMessage([fauxToolCall("delegate", { title: "paint", task: "paint the thing" })]);
 		};
@@ -76,7 +77,7 @@ describe("pi-dispatch with the real SDK", () => {
 
 		// No modelRuntime option: the subagent must pick up the main session's runtime,
 		// otherwise it would not know the faux provider at all.
-		dispatch = createDispatch({ subagent: { agentDir: dir, contextFiles: false, skills: false } });
+		offload = createOffload({ subagent: { agentDir: dir, contextFiles: false, skills: false } });
 		loaderFor = async (d) => {
 			const loader = new DefaultResourceLoader({
 				cwd: dir,
@@ -89,10 +90,10 @@ describe("pi-dispatch with the real SDK", () => {
 			await loader.reload();
 			return loader;
 		};
-		main = await mainSession(dispatch, faux.getModel("brain")!);
+		main = await mainSession(offload, faux.getModel("brain")!);
 	});
 
-	async function mainSession(d: Dispatch, model: ReturnType<typeof runtime.getModel>) {
+	async function mainSession(d: Offload, model: ReturnType<typeof runtime.getModel>) {
 		const { session } = await createAgentSession({
 			cwd: dir,
 			agentDir: dir,
@@ -106,17 +107,19 @@ describe("pi-dispatch with the real SDK", () => {
 	}
 
 	afterEach(async () => {
-		await dispatch.tasks.shutdown();
+		await offload.tasks.shutdown();
 		main.dispose();
 		fs.rmSync(dir, { recursive: true, force: true });
 	});
 
 	it("delegates, stays responsive, takes steering and reports the result by itself", async () => {
-		expect(main.getActiveToolNames()).toEqual(expect.arrayContaining(["delegate", "task_status", "task_steer", "task_cancel"]));
+		expect(main.getActiveToolNames()).toEqual(
+			expect.arrayContaining(["delegate", "task_status", "task_steer", "task_cancel"]),
+		);
 
 		await main.prompt("please paint");
 		expect(lastAssistantText(main)).toBe("Started it, I'll report back.");
-		const t1 = dispatch.tasks.get("t1")!;
+		const t1 = offload.tasks.get("t1")!;
 		expect(t1.status).toBe("running");
 		await vi.waitFor(() => expect(subCalls.length).toBe(1), WAIT);
 
@@ -124,18 +127,18 @@ describe("pi-dispatch with the real SDK", () => {
 		expect(main.isStreaming).toBe(false);
 		await main.prompt("quick question");
 		expect(lastAssistantText(main)).toBe("quick answer");
-		expect(dispatch.tasks.get("t1")!.status).toBe("running");
+		expect(offload.tasks.get("t1")!.status).toBe("running");
 
 		// Steer the running subagent, then let its current call finish.
-		await dispatch.tasks.steer("t1", "STEER: use blue");
+		await offload.tasks.steer("t1", "STEER: use blue");
 		g.open();
 
-		await vi.waitFor(() => expect(dispatch.tasks.get("t1")!.status).toBe("done"), WAIT);
-		expect(dispatch.tasks.get("t1")!.resultText).toBe("sub result: blue");
+		await vi.waitFor(() => expect(offload.tasks.get("t1")!.status).toBe("done"), WAIT);
+		expect(offload.tasks.get("t1")!.resultText).toBe("sub result: blue");
 		expect(subCalls.at(-1)).toContain("STEER: use blue");
 
 		// The main agent was told about the direct steering before the result turn.
-		const notes = main.messages.filter((m) => (m as { customType?: string }).customType === "dispatch-note");
+		const notes = main.messages.filter((m) => (m as { customType?: string }).customType === "offload-note");
 		expect(JSON.stringify(notes)).toContain("STEER: use blue");
 
 		// The result arrived in the main session and triggered a turn on its own.
@@ -145,21 +148,24 @@ describe("pi-dispatch with the real SDK", () => {
 	it("cancels a running subagent", async () => {
 		await main.prompt("please paint");
 		await vi.waitFor(() => expect(subCalls.length).toBe(1), WAIT);
-		const task = await dispatch.tasks.cancel("t1", "user");
+		const task = await offload.tasks.cancel("t1", "user");
 		expect(task.status).toBe("cancelled");
 		expect(main.isStreaming).toBe(false);
 	});
 
 	it("runs subagents on a different model and thinking level than the main agent", async () => {
 		main.dispose();
-		await dispatch.tasks.shutdown();
-		dispatch = createDispatch({ model: "faux/worker:high", subagent: { agentDir: dir, contextFiles: false, skills: false } });
-		main = await mainSession(dispatch, runtime.getModel("faux", "brain"));
+		await offload.tasks.shutdown();
+		offload = createOffload({
+			model: "faux/worker:high",
+			subagent: { agentDir: dir, contextFiles: false, skills: false },
+		});
+		main = await mainSession(offload, runtime.getModel("faux", "brain"));
 
 		await main.prompt("please paint");
 		g.open();
-		await vi.waitFor(() => expect(dispatch.tasks.get("t1")!.status).toBe("done"), WAIT);
-		expect(dispatch.tasks.get("t1")!.modelLabel).toBe("faux/worker:high");
+		await vi.waitFor(() => expect(offload.tasks.get("t1")!.status).toBe("done"), WAIT);
+		expect(offload.tasks.get("t1")!.modelLabel).toBe("faux/worker:high");
 		expect(subModels[0]).toBe("worker:high");
 		expect(main.model?.id).toBe("brain");
 	});
@@ -167,13 +173,13 @@ describe("pi-dispatch with the real SDK", () => {
 	it("continues a finished task with its context", async () => {
 		await main.prompt("please paint");
 		g.open();
-		await vi.waitFor(() => expect(dispatch.tasks.get("t1")!.status).toBe("done"), WAIT);
-		expect(dispatch.tasks.get("t1")!.resultText).toBe("sub result: red");
+		await vi.waitFor(() => expect(offload.tasks.get("t1")!.status).toBe("done"), WAIT);
+		expect(offload.tasks.get("t1")!.resultText).toBe("sub result: red");
 
-		await dispatch.tasks.steer("t1", "STEER: use blue");
-		await vi.waitFor(() => expect(dispatch.tasks.get("t1")!.runs).toBe(2), WAIT);
-		await vi.waitFor(() => expect(dispatch.tasks.get("t1")!.status).toBe("done"), WAIT);
-		expect(dispatch.tasks.get("t1")!.resultText).toBe("sub result: blue");
+		await offload.tasks.steer("t1", "STEER: use blue");
+		await vi.waitFor(() => expect(offload.tasks.get("t1")!.runs).toBe(2), WAIT);
+		await vi.waitFor(() => expect(offload.tasks.get("t1")!.status).toBe("done"), WAIT);
+		expect(offload.tasks.get("t1")!.resultText).toBe("sub result: blue");
 		// The continuation saw the earlier conversation.
 		expect(subCalls.at(-1)).toContain("STEER: use blue");
 		expect(subCalls.length).toBe(2);

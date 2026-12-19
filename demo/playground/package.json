@@ -2,7 +2,7 @@
   "name": "playground",
   "private": true,
   "type": "module",
-  "description": "Small sandbox project for trying pi-dispatch. Reset it with `npm run demo:reset` in the repo root.",
+  "description": "Small sandbox project for trying pi-offload. Reset it with `npm run demo:reset` in the repo root.",
   "scripts": {
     "test": "node --test"
   }
