@@ -49,6 +49,8 @@ Without `file` and `command`, `watch` waits for nothing but a message. A subagen
 
 This is cheaper than finishing and being continued later: the task keeps its context, and the answer costs one model call instead of a new run. If no answer comes within the timeout (default 600 seconds), the task finishes and names the open question in its result; your answer then continues it. Subagents are told to use this wait only for an answer, and only once nothing else is left.
 
+pi runs the tool calls of one model step side by side. A wait started in the same step as, say, a test run would begin before the test's result is in, and the subagent would learn only after the answer that its last command failed. So a wait for a message that shares its step with other calls (other than `scratchpad_write`) returns at once and asks the subagent to look at those results first. Models do this often; it costs one short model call. Following a file or a command is not affected.
+
 ## Nothing is missed
 
 A second `watch` of the same file continues behind the last line the first one read. Lines written while the subagent was reporting a finding are therefore in the next result, and no line comes twice. The position is kept per task and file for as long as the task's session lives.

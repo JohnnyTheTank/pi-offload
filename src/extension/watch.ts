@@ -50,6 +50,15 @@ export function watchExtension(options: WatchExtensionOptions = {}): ExtensionFa
 		pi.on("turn_end", () => {
 			woken = undefined;
 		});
+		/** The tool calls of the current step (the last assistant message): pi runs them side by side. */
+		let step: { id: string; name: string }[] = [];
+		pi.on("message_end", (event) => {
+			const message = event.message as { role?: string; content?: unknown };
+			if (message.role !== "assistant" || !Array.isArray(message.content)) return;
+			step = message.content
+				.filter((b): b is { type: "toolCall"; id: string; name: string } => b?.type === "toolCall")
+				.map((b) => ({ id: String(b.id), name: String(b.name) }));
+		});
 		pi.on("session_shutdown", () => {
 			unsubscribe?.();
 			for (const stop of [...running]) stop("the session is closing");
@@ -108,7 +117,7 @@ export function watchExtension(options: WatchExtensionOptions = {}): ExtensionFa
 				),
 			}),
 			...toolRenderers("watch"),
-			async execute(_id, params, signal, _onUpdate, ctx) {
+			async execute(id, params, signal, _onUpdate, ctx) {
 				if (params.file && params.command) throw new Error("Give either `file` or `command`, not both.");
 				const active = new Set(pi.getActiveTools());
 				// An agent restricted to certain tools must not get a shell or file access through `watch`.
@@ -130,6 +139,20 @@ export function watchExtension(options: WatchExtensionOptions = {}): ExtensionFa
 				try {
 					if (!params.file && !params.command) {
 						if (params.pattern) throw new Error("A `pattern` needs a `file` or a `command` to match.");
+						// pi runs the calls of one step side by side: a wait started next to other calls begins
+						// before their results are in, so a failed command would go unseen until the answer.
+						const others = step.filter((c) => c.id !== id && c.name !== "scratchpad_write").map((c) => c.name);
+						if (others.length) {
+							return {
+								content: [
+									{
+										type: "text" as const,
+										text: `Not waiting: you called watch in the same step as ${[...new Set(others)].join(", ")}, so you have not seen their results yet. Check them first. If the answer is then the only thing left, call watch alone in its step.`,
+									},
+								],
+								details: { end: "refused", matches: 0 },
+							};
+						}
 						const outcome = await waitForMessage(limits);
 						return {
 							content: [{ type: "text" as const, text: describeWatch(outcome, "", "message") }],

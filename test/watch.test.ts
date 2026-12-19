@@ -246,10 +246,11 @@ describe("watch tool", () => {
 		let tool!: Tool;
 		let wake: (reason: string) => void = () => {};
 		let unsubscribed = false;
-		const handlers = new Map<string, (() => void)[]>();
+		const handlers = new Map<string, ((event: unknown) => void)[]>();
 		const pi = {
 			registerTool: (t: Tool) => (tool = t),
-			on: (name: string, handler: () => void) => handlers.set(name, [...(handlers.get(name) ?? []), handler]),
+			on: (name: string, handler: (event: unknown) => void) =>
+				handlers.set(name, [...(handlers.get(name) ?? []), handler]),
 			getActiveTools: () => activeTools,
 		};
 		watchExtension({
@@ -263,8 +264,13 @@ describe("watch tool", () => {
 		})(pi as unknown as ExtensionAPI);
 		return {
 			wake: (reason: string) => wake(reason),
-			fire: (name: string) => {
-				for (const handler of handlers.get(name) ?? []) handler();
+			fire: (name: string, event: unknown = {}) => {
+				for (const handler of handlers.get(name) ?? []) handler(event);
+			},
+			/** The model's step: its tool calls, the watch itself with the id `run` uses. */
+			step: (...names: string[]) => {
+				const content = names.map((name, i) => ({ type: "toolCall", id: name === "watch" ? "id" : `c${i}`, name }));
+				for (const handler of handlers.get("message_end") ?? []) handler({ message: { role: "assistant", content } });
 			},
 			unsubscribed: () => unsubscribed,
 			run: async (params: object) =>
@@ -332,5 +338,24 @@ describe("watch tool", () => {
 		);
 		tool.fire("turn_end");
 		expect(await tool.run({ timeout: 0.05 })).toMatch(/^No message arrived/);
+	});
+
+	it("does not wait for a message next to other calls of the same step, whose results it has not seen", async () => {
+		const tool = mount();
+		tool.step("bash", "read", "bash", "watch");
+		const started = Date.now();
+		expect(await tool.run({ timeout: 60 })).toBe(
+			"Not waiting: you called watch in the same step as bash, read, so you have not seen their results yet. Check them first. If the answer is then the only thing left, call watch alone in its step.",
+		);
+		expect(Date.now() - started).toBeLessThan(500);
+		// A report next to the wait is fine, and so is a wait alone.
+		tool.step("scratchpad_write", "watch");
+		expect(await tool.run({ timeout: 0.05 })).toMatch(/^No message arrived/);
+		tool.step("watch");
+		expect(await tool.run({ timeout: 0.05 })).toMatch(/^No message arrived/);
+		// Following a file next to other calls is not affected.
+		append("");
+		tool.step("bash", "watch");
+		expect(await tool.run({ file: "app.log", timeout: 0.1 })).toContain("Nothing matched");
 	});
 });

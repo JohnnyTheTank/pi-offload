@@ -115,6 +115,14 @@ describe("pi-offload extension", () => {
 					return fauxAssistantMessage([fauxToolCall("write", { path: "b.txt", content: "b\n" })]);
 				}
 				if (firstUser.includes("ASKWAIT") && results.length === 1) {
+					// ASKWAITPAR first tries to wait next to another call, as models sometimes do.
+					return fauxAssistantMessage(
+						firstUser.includes("ASKWAITPAR")
+							? [fauxToolCall("read", { path: "a.txt" }), fauxToolCall("watch", { timeout: 60 })]
+							: [fauxToolCall("watch", { timeout: 60 })],
+					);
+				}
+				if (firstUser.includes("ASKWAITPAR") && results.length === 3) {
 					return fauxAssistantMessage([fauxToolCall("watch", { timeout: 60 })]);
 				}
 				if (firstUser.includes("ASK") && results.length === 0) {
@@ -378,6 +386,24 @@ describe("pi-offload extension", () => {
 		});
 		await vi.waitFor(() => expect(results()).toHaveLength(1), WAIT);
 		expect(results()[0]).toContain("done: tabs");
+	});
+
+	it("a wait for the answer next to other calls returns at once; the task waits after seeing their results", async () => {
+		const task = () => offload.tasks.get("t1")!;
+		await call("delegate", { title: "Format", task: "ASKWAITPAR and format" });
+		await vi.waitFor(() => expect(task().toolCalls).toBe(4), WAIT);
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		expect(task()).toMatchObject({ status: "running", turns: 3 });
+		const results = offload.tasks.transcript("t1").filter((e) => e.kind === "tool_result");
+		// pi runs a step's calls side by side: the refused wait is back before the read.
+		expect(results.map((e) => e.name).sort()).toEqual(["ask_question", "read", "watch"]);
+		expect(results.find((e) => e.name === "watch")).toMatchObject({
+			text: expect.stringMatching(/^Not waiting: .* same step as read/),
+		});
+		await vi.waitFor(() => expect(main.isStreaming).toBe(false), WAIT);
+		await call("task_steer", { id: "t1", message: "tabs" });
+		await done("t1");
+		expect(task()).toMatchObject({ runs: 1, turns: 4 });
 	});
 
 	it("reports a question that is still open at the end, and an answer continues the task", async () => {

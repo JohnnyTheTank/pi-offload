@@ -5,7 +5,9 @@
  *   case2: a subagent watches a log while another works; how fast does the main agent hear of errors?
  *   case3: three tasks of different weight, one of which must ask the user: which model does each
  *          get, and does the question travel to the user and the answer back while everything runs?
- * Run: npm run test:live:audit -- case1|case2|case3
+ *   case4: one task must ask the user. Does it prepare the work before it waits, does it wait with
+ *          `watch` alone in its step, and does the answer finish it in the same run?
+ * Run: npm run test:live:audit -- case1|case2|case3|case4
  * Models: PI_OFFLOAD_MODEL (main agent), PI_OFFLOAD_SUBAGENT_MODEL, and for case3
  * PI_OFFLOAD_FAST_MODEL and PI_OFFLOAD_STRONG_MODEL.
  */
@@ -118,9 +120,13 @@ session.subscribe((event) => {
 for (const name of ["created", "started", "finished"] as const)
 	offload.tasks.on(name, (t: Task) => log(t.id, `${name} (${t.status}) "${t.title}"`));
 offload.tasks.on("steered", (t: Task, message: string, by: string) => log(t.id, `STEER by ${by}: ${message}`));
+// One per model call of a subagent, logged before the tools that call asked for.
+offload.tasks.on("usage", (t: Task) => log(t.id, "— model call"));
 offload.tasks.on("transcript", (t: Task, entry) => {
 	const e = entry as { kind: string; text?: string; name?: string; summary?: string };
 	if (e.kind === "tool") log(t.id, `tool ${e.name} ${e.summary}`);
+	else if (e.kind === "tool_result")
+		log(t.id, `result ${e.name}${(e as { isError?: boolean }).isError ? " (error)" : ""}`);
 	else if (e.kind === "note") log(t.id, `RECEIVED ${e.text}`);
 	else if (e.kind === "assistant") log(t.id, `says ${e.text}`);
 });
@@ -195,6 +201,73 @@ try {
 		console.log("WORDS_PER_MINUTE exported:", /export const WORDS_PER_MINUTE\s*=\s*250/.test(src));
 		console.log("rounds up:", /Math\.ceil/.test(src));
 		console.log("test uses new name:", test.includes("estimateReadingTime"));
+	} else if (which === "case4") {
+		await say(
+			"Add a function formatAverage(text) to src/textstats.js that returns the average word length as a string with one decimal, plus a test. " +
+				"Whether the decimal separator is a comma or a dot is my decision: the subagent must ask me and must not guess, but it should prepare everything else meanwhile.",
+		);
+		const questionAt = await until(
+			() => timeline.find((e) => e.who === "pad" && /comma|separator/i.test(e.what)),
+			"a task to ask its question",
+		);
+		const task = await until(() => offload.tasks.list()[0], "the task");
+		// Answer once the task waits (or has finished), like a user who reads the question a bit later.
+		await until(
+			() =>
+				timeline.some((e) => e.who === task.id && e.what === "tool watch a message") ||
+				offload.tasks.get(task.id)?.status !== "running",
+			"the task to wait or finish",
+			180_000,
+		);
+		await sleep(3000);
+		await idle();
+		await say("Use a comma.");
+		await allDone();
+		await sleep(2000);
+		await idle();
+
+		// The task's steps: each "— model call" starts one, followed by the tools it asked for.
+		const own = timeline.filter(
+			(e) =>
+				e.who === task.id && (e.what === "— model call" || e.what.startsWith("tool ") || e.what.startsWith("result ")),
+		);
+		const steps: { at: number; tools: string[] }[] = [];
+		for (const e of own) {
+			if (e.what === "— model call") steps.push({ at: e.t, tools: [] });
+			else if (e.what.startsWith("tool ")) steps.at(-1)?.tools.push(e.what.slice(5));
+		}
+		console.log("\n--- steps of the asking task");
+		for (const [i, s] of steps.entries()) {
+			console.log(
+				`${String(i + 1).padStart(2)}. ${(s.at / 1000).toFixed(1)}s  ${s.tools.join("  |  ") || "(no tool calls)"}`,
+			);
+		}
+		// A wait next to other calls is refused by watch; the wait that counts is the last one.
+		const waits = steps.filter((s) => s.tools.some((t) => t.startsWith("watch a message")));
+		const waitStep = waits.at(-1);
+		const refused = waits.filter((s) => s.tools.length > 1).length;
+		const asked = steps.findIndex((s) => s.tools.some((t) => t.startsWith("ask_question")));
+		const waited = waitStep ? steps.indexOf(waitStep) : -1;
+		const prepared = steps
+			.slice(asked + 1, waited < 0 ? undefined : waited)
+			.flatMap((s) => s.tools.filter((t) => !t.startsWith("watch ")));
+		const src = fs.readFileSync(path.join(cwd, "src/textstats.js"), "utf8");
+		const final = offload.tasks.get(task.id)!;
+		console.log("\n--- verdict");
+		console.log(`waited with watch: ${waitStep ? "yes" : "no"}`);
+		console.log(
+			`the wait that counted was alone in its step: ${waitStep ? (waitStep.tools.length === 1 ? "yes" : "no") : "-"} · waits next to other calls, refused: ${refused}`,
+		);
+		console.log(
+			`steps between asking and waiting: ${waited < 0 ? "-" : waited - asked - 1} (${prepared.join(", ") || "none"})`,
+		);
+		console.log(
+			`code written before the answer: ${timeline.some((e) => e.who === task.id && e.t < (timeline.find((x) => x.what.startsWith("STEER"))?.t ?? Infinity) && /^tool (bash cat >|write|edit)/.test(e.what)) ? "yes" : "no"}`,
+		);
+		console.log(
+			`question asked after ${(questionAt.t / 1000).toFixed(1)}s · runs ${final.runs} · turns ${final.turns} · status ${final.status}`,
+		);
+		console.log(`uses a comma: ${/["'],["']/.test(src)} · formatAverage exists: ${src.includes("formatAverage")}`);
 	} else if (which === "case3") {
 		fs.mkdirSync(path.join(cwd, "logs"));
 		const logFile = path.join(cwd, "logs", "server.log");
