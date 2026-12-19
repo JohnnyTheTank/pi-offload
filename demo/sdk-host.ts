@@ -1,0 +1,198 @@
+/**
+ * pi-dispatch in your own SDK host: a tiny terminal REPL around a pi AgentSession.
+ *
+ *   npm run demo:sdk
+ *
+ * Type normally to talk to the main agent – also while it or its subagents work.
+ * Direct control (no LLM in between):
+ *   /tasks [id]          list tasks or show one
+ *   /steer <id> <text>   redirect a running task, or continue a finished one
+ *   /cancel <id|all>     cancel tasks
+ *   /stop                abort the main agent's current turn
+ *   /quit
+ *
+ * Model: PI_DISPATCH_MODEL=provider/id (default google/gemini-flash-latest).
+ * Credentials: GEMINI_API_KEY in ../.env, or anything pi knows (~/.pi/agent/auth.json, env vars).
+ */
+import fs from "node:fs";
+import path from "node:path";
+import readline from "node:readline";
+import { fileURLToPath } from "node:url";
+import {
+	type AgentSession,
+	createAgentSession,
+	DefaultResourceLoader,
+	getAgentDir,
+	ModelRuntime,
+	SessionManager,
+} from "@earendil-works/pi-coding-agent";
+import { createDispatch, formatTaskList, type Task, taskDetail } from "../src/index.ts";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const envFile = path.join(here, "..", ".env");
+if (fs.existsSync(envFile)) process.loadEnvFile(envFile);
+
+const cwd = path.resolve(process.env.PI_DISPATCH_CWD ?? path.join(here, "playground"));
+const modelSpec = process.env.PI_DISPATCH_MODEL ?? "google/gemini-flash-latest";
+
+// --- terminal helpers ---------------------------------------------------------
+const c = (code: number) => (s: string) => (process.stdout.isTTY ? `\x1b[${code}m${s}\x1b[0m` : s);
+const dim = c(2);
+const cyan = c(36);
+const green = c(32);
+const red = c(31);
+const yellow = c(33);
+const bold = c(1);
+
+// Created after setup: lines typed (or piped) earlier stay buffered in stdin instead of being lost.
+let rl: readline.Interface | undefined;
+/** Print above the input line without destroying what the user is typing. */
+function log(text: string): void {
+	if (rl && process.stdout.isTTY) {
+		readline.clearLine(process.stdout, 0);
+		readline.cursorTo(process.stdout, 0);
+	}
+	process.stdout.write(`${text}\n`);
+	rl?.prompt(true);
+}
+
+// --- set up pi ----------------------------------------------------------------
+const runtime = await ModelRuntime.create();
+const [provider, ...rest] = modelSpec.split("/");
+const model = provider && rest.length ? runtime.getModel(provider, rest.join("/")) : undefined;
+if (!model) {
+	console.error(`Unknown model "${modelSpec}". Set PI_DISPATCH_MODEL=provider/id.`);
+	process.exit(1);
+}
+if (!runtime.hasConfiguredAuth(model.provider)) {
+	console.error(`No credentials for "${model.provider}". Put the key into ${envFile} (see .env.example) or run pi /login.`);
+	process.exit(1);
+}
+
+const dispatch = createDispatch({ maxConcurrent: 3 });
+const loader = new DefaultResourceLoader({
+	cwd,
+	agentDir: getAgentDir(),
+	// Only this extension, so the demo behaves the same on every machine.
+	noExtensions: true,
+	extensionFactories: [dispatch.extension],
+});
+await loader.reload();
+
+const { session } = await createAgentSession({
+	cwd,
+	modelRuntime: runtime,
+	model,
+	thinkingLevel: "low",
+	resourceLoader: loader,
+	sessionManager: SessionManager.inMemory(cwd),
+});
+
+showMainAgent(session);
+showTasks();
+
+log(`${bold("pi-dispatch SDK demo")} · model ${model.provider}/${model.id} · cwd ${path.relative(process.cwd(), cwd) || "."}`);
+log(dim("Type to talk to the agent (also while it works). /tasks /steer <id> <text> /cancel <id|all> /stop /quit"));
+
+// --- input loop -----------------------------------------------------------------
+rl = readline.createInterface({ input: process.stdin, output: process.stdout, prompt: bold("you › ") });
+rl.prompt();
+rl.on("line", (line) => {
+	const input = line.trim();
+	if (!input) return rl?.prompt();
+	handle(input).catch((err) => log(red(`error: ${(err as Error).message}`)));
+	rl?.prompt();
+});
+rl.on("close", () => void quit());
+
+async function handle(input: string): Promise<void> {
+	const [cmd = "", ...args] = input.split(/\s+/);
+	const arg = input.slice(cmd.length).trim();
+	switch (cmd) {
+		case "/quit":
+		case "/exit":
+			return quit();
+		case "/tasks": {
+			const task = arg ? dispatch.tasks.get(arg) : undefined;
+			if (arg && !task) return log(red(`Unknown task "${arg}"`));
+			return log(task ? taskDetail(task, 1500) : formatTaskList(dispatch.tasks.list()));
+		}
+		case "/steer": {
+			const [id, ...words] = args;
+			if (!id || !words.length) return log(yellow("Usage: /steer <id> <text>"));
+			const task = await dispatch.tasks.steer(id, words.join(" "));
+			return log(dim(`→ ${task.id} steered`));
+		}
+		case "/cancel": {
+			if (!arg) return log(yellow("Usage: /cancel <id|all>"));
+			if (arg === "all") {
+				const done = await dispatch.tasks.cancelAll("user");
+				return log(dim(`→ cancelled ${done.map((t) => t.id).join(", ") || "nothing"}`));
+			}
+			const task = await dispatch.tasks.cancel(arg, "user");
+			return log(dim(`→ ${task.id} ${task.status}`));
+		}
+		case "/stop":
+			await session.abort();
+			return log(dim("→ main agent stopped"));
+	}
+	// Normal text goes to the main agent. While it streams, the message steers the current
+	// run. Not awaited: prompt() resolves only when the run is over, and we want to keep typing.
+	void session
+		.prompt(input, session.isStreaming ? { streamingBehavior: "steer" } : undefined)
+		.catch((err) => log(red(`agent error: ${(err as Error).message}`)));
+}
+
+async function quit(): Promise<never> {
+	rl?.pause();
+	await dispatch.tasks.shutdown();
+	session.dispose();
+	process.stdout.write("\n");
+	process.exit(0);
+}
+
+// --- output -------------------------------------------------------------------
+function showMainAgent(s: AgentSession): void {
+	s.subscribe((event) => {
+		if (event.type === "tool_execution_start") {
+			const a = event.args as Record<string, unknown>;
+			const hint = typeof a?.title === "string" ? a.title : typeof a?.command === "string" ? a.command : typeof a?.path === "string" ? a.path : "";
+			log(dim(`  ↳ ${event.toolName}${hint ? ` ${hint}` : ""}`));
+		}
+		if (event.type === "message_end") {
+			const msg = event.message as { role: string; content: unknown; customType?: string; stopReason?: string; errorMessage?: string };
+			if (msg.role === "assistant") {
+				const text = textOf(msg.content);
+				if (text) log(`${cyan("pi  ›")} ${text}`);
+				if (msg.stopReason === "error") log(red(`pi  › error: ${msg.errorMessage ?? "unknown"}`));
+			}
+			if (msg.role === "custom" && msg.customType === "dispatch-result") {
+				const [head = "", ...body] = textOf(msg.content).split("\n");
+				log(`${green(bold(head))}\n${dim(body.join("\n").trim().split("\n").slice(0, 12).join("\n"))}`);
+			}
+		}
+	});
+}
+
+function showTasks(): void {
+	const lastShown = new Map<string, string>();
+	dispatch.tasks.on("update", (task: Task) => {
+		const line = `${task.status}${task.activity ? ` · ${task.activity}` : ""}`;
+		if (lastShown.get(task.id) === line || task.status === "done" || task.status === "failed") return;
+		lastShown.set(task.id, line);
+		log(dim(`  [${task.id} ${task.title}] ${line}`));
+	});
+	dispatch.tasks.on("finished", (task: Task) => {
+		if (task.status === "failed") log(red(`  [${task.id}] failed: ${task.error ?? ""}`));
+	});
+}
+
+function textOf(content: unknown): string {
+	if (typeof content === "string") return content.trim();
+	if (!Array.isArray(content)) return "";
+	return content
+		.filter((b) => b?.type === "text")
+		.map((b) => b.text as string)
+		.join("")
+		.trim();
+}

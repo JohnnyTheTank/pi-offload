@@ -1,0 +1,48 @@
+{
+  "name": "pi-dispatch",
+  "version": "0.1.0",
+  "description": "pi extension: hand work to in-process SDK subagents so the main agent stays responsive, and steer/cancel them while they run.",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "subagents"
+  ],
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ]
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run",
+    "demo:sdk": "tsx demo/sdk-host.ts",
+    "demo:tui": "cd demo/playground && node --env-file-if-exists=../../.env ../../node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js -e ../../src/index.ts --model ${PI_DISPATCH_MODEL:-google/gemini-flash-latest}",
+    "demo:reset": "git checkout -- demo/playground && git clean -fdq demo/playground"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-tui": "*",
+    "typebox": "*"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "^1.10.0",
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-tui": "1.10.0",
+    "typebox": "1.3.27"
+  }
+}
