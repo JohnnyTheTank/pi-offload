@@ -174,12 +174,26 @@ export function wrapSession(
 ): SubagentHandle {
 	let lastError: string | undefined;
 	let disposed = false;
+	/** Set from prompt() until pi has started the run (or queued or refused the prompt). */
+	let launching: Promise<void> | undefined;
+	let launched: (() => void) | undefined;
+	const endLaunch = () => {
+		launching = undefined;
+		launched?.();
+		launched = undefined;
+	};
+
+	// Everything queued for a subagent (a steer, scratchpad entries, the wrap-up request) reaches it
+	// with its next model call. pi's default hands over one message per call. Set on the agent, not
+	// with setSteeringMode(), which would save it to the user's settings.
+	session.agent.steeringMode = "all";
 
 	const unsubscribe = session.subscribe((event) => {
 		onSessionEvent?.(taskId, event);
 		switch (event.type) {
 			case "agent_start":
 				lastError = undefined;
+				endLaunch();
 				break;
 			case "tool_execution_start":
 				emit({ type: "tool_start", name: event.toolName, summary: summarizeArgs(event.args) });
@@ -225,19 +239,51 @@ export function wrapSession(
 			return session.sessionManager.getSessionFile();
 		},
 		// "steer" applies only while a run is active; otherwise this starts a new run.
-		prompt: (text) =>
-			session.prompt(text, { expandPromptTemplates: false, streamingBehavior: "steer", source: "extension" }),
+		prompt: (text) => {
+			endLaunch();
+			launching = new Promise<void>((resolve) => {
+				launched = resolve;
+			});
+			const mine = launching;
+			const done = () => {
+				if (launching === mine) endLaunch();
+			};
+			return session
+				.prompt(text, {
+					expandPromptTemplates: false,
+					streamingBehavior: "steer",
+					source: "extension",
+					preflightResult: done,
+				})
+				.finally(done);
+		},
 		steer: async (raw) => {
 			// Without the reminder the final message tends to cover only the last instruction.
 			const text = `${raw}\n\n(Instruction added while you work. Your final message must still report on the whole task.)`;
-			if (session.isStreaming) return session.steer(text, undefined, { source: "extension" });
-			// The run is still starting (pi counts that as busy, so this joins it) or just ended.
+			if (session.isStreaming) {
+				await session.steer(text, undefined, { source: "extension" });
+				return true;
+			}
+			// No run and none starting: it just ended. The manager continues the task instead; a
+			// prompt sent now would start a run nobody tracks.
+			if (!launching) return false;
+			// The run is still starting: pi queues this prompt into it.
 			// Not awaited: prompt() resolves only after the whole run.
 			void session
 				.prompt(text, { expandPromptTemplates: false, streamingBehavior: "steer", source: "extension" })
 				.catch(() => {});
+			return true;
 		},
-		abort: () => session.abort(),
+		abort: async () => {
+			// pi drops an abort that arrives before the run exists, and the run would then go on
+			// untracked. Wait until it has started; the timer lets pi enter the run first.
+			if (launching) {
+				// Bounded, in case an input hook of another extension never returns.
+				await Promise.race([launching, new Promise<void>((resolve) => setTimeout(resolve, 10_000).unref())]);
+				await new Promise<void>((resolve) => setTimeout(resolve, 0));
+			}
+			await session.abort();
+		},
 		dispose: async () => {
 			if (disposed) return;
 			disposed = true;

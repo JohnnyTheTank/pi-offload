@@ -15,19 +15,20 @@ You need Node 22.19 or later and git. The tests use pi-ai's faux provider, tempo
 
 ## Scripts
 
-| Script                  | What it does                                                             |
-| ----------------------- | ------------------------------------------------------------------------ |
-| `npm run check`         | lint, typecheck, tests with coverage (what CI runs)                      |
-| `npm test`              | tests only; `npm run test:watch` to keep them running                    |
-| `npm run lint`          | Biome lint and format check; `npm run format` fixes what it can          |
-| `npm run build`         | compiles `src/` to `dist/`                                               |
-| `npm run check:package` | build, publint and `npm pack --dry-run`                                  |
-| `npm run schema`        | regenerates `schema/offload.schema.json` after config changes            |
-| `npm run screenshots`   | re-renders the README images from the real task browser                  |
-| `npm run test:live`     | the demo scenario against real models; needs keys in `.env`, costs money |
-| `npm run demo:sdk`      | the SDK demo host; see [demo/README.md](demo/README.md)                  |
-| `npm run demo:tui`      | pi with the extension loaded, in the playground                          |
-| `npm run demo:web`      | the web demo (`demo:web:mock` without API calls); needs `demo/web` deps  |
+| Script                    | What it does                                                                                                                                                |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run check`           | lint, typecheck, tests with coverage (what CI runs)                                                                                                         |
+| `npm test`                | tests only; `npm run test:watch` to keep them running                                                                                                       |
+| `npm run lint`            | Biome lint and format check; `npm run format` fixes what it can                                                                                             |
+| `npm run build`           | compiles `src/` to `dist/`                                                                                                                                  |
+| `npm run check:package`   | build, publint and `npm pack --dry-run`                                                                                                                     |
+| `npm run schema`          | regenerates `schema/offload.schema.json` after config changes                                                                                               |
+| `npm run screenshots`     | re-renders the README images from the real task browser                                                                                                     |
+| `npm run test:live`       | the demo scenario against real models; needs keys in `.env`, costs money                                                                                    |
+| `npm run test:live:audit` | latencies and cost of two use cases against real models: `-- case1` (the user keeps changing requirements) or `-- case2` (a task watches a log and reports) |
+| `npm run demo:sdk`        | the SDK demo host; see [demo/README.md](demo/README.md)                                                                                                     |
+| `npm run demo:tui`        | pi with the extension loaded, in the playground                                                                                                             |
+| `npm run demo:web`        | the web demo (`demo:web:mock` without API calls); needs `demo/web` deps                                                                                     |
 
 ## Working on the code
 

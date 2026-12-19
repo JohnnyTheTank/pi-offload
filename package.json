@@ -61,6 +61,7 @@
 		"test:watch": "vitest",
 		"test:coverage": "vitest run --coverage",
 		"test:live": "tsx test/live/live.ts",
+		"test:live:audit": "tsx test/live/audit.ts",
 		"check": "npm run lint && npm run typecheck && npm run test:coverage",
 		"check:package": "npm run build && publint && npm pack --dry-run",
 		"schema": "tsx scripts/write-schema.ts",

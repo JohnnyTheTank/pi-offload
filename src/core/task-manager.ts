@@ -52,7 +52,7 @@ export interface TaskManagerEvents {
 export class TaskError extends Error {
 	constructor(
 		message: string,
-		readonly code: "unknown_task" | "empty_message" | "not_resumable" | "no_workspace",
+		readonly code: "unknown_task" | "empty_message" | "not_resumable" | "no_workspace" | "busy",
 	) {
 		super(message);
 		this.name = "TaskError";
@@ -82,7 +82,14 @@ interface Entry {
 	finishing?: Promise<void>;
 	/** Set while the session is disposed and the worktree released. */
 	releasing?: Promise<void>;
+	/** A cancel (or shutdown) arrived; a run that has not begun yet must not begin. */
+	cancelRequested?: boolean;
+	/** Steers waiting to continue this task: its session must not be released meanwhile. */
+	continuing: number;
 }
+
+/** How long a steer waits for a run that is just ending before it gives up. */
+const SETTLE_WAIT_MS = 15_000;
 
 export class TaskManager extends EventEmitter<TaskManagerEvents> {
 	private _maxConcurrent: number;
@@ -98,7 +105,7 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 		super();
 		this.options = options;
 		this._maxConcurrent = Math.max(1, options.maxConcurrent ?? 4);
-		this._maxRetained = Math.max(0, options.maxRetained ?? 20);
+		this._maxRetained = Math.max(0, options.maxRetained ?? 8);
 		this.transcriptLimit = Math.max(50, options.transcriptLimit ?? 2000);
 	}
 
@@ -227,19 +234,34 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 			this.record(entry, { kind: "steer", text, at: Date.now() });
 		} else if (task.status === "running") {
 			if (entry.starting) await entry.starting;
+			// Failed or cancelled while its session was being created: handle it as what it is now.
+			if (task.status !== "running") return this.steer(id, message, by);
 			if (!entry.handle) throw new TaskError(`Task ${task.id} has no session`, "not_resumable");
+			if ((await entry.handle.steer(text)) === false) {
+				// The run is ending and takes no more messages. Wait for it, then continue the task.
+				await this.settled(entry);
+				return this.steer(id, message, by);
+			}
 			task.steers.push(text);
 			this.record(entry, { kind: "steer", text, at: Date.now() });
-			this.emit("update", task);
-			await entry.handle.steer(text);
 		} else {
-			if (!this.canContinue(task.id)) {
-				throw new TaskError(
+			const notResumable = () =>
+				new TaskError(
 					`Task ${task.id} cannot be continued (its session was released and not saved); start a new task instead`,
 					"not_resumable",
 				);
+			if (!this.canContinue(task.id)) throw notResumable();
+			// While this waits, release() leaves the session (and the worktree) alone.
+			entry.continuing++;
+			try {
+				while (entry.finishing) await entry.finishing;
+				if (entry.releasing) await entry.releasing;
+			} finally {
+				entry.continuing--;
 			}
-			await entry.finishing;
+			// Another steer continued it in the meantime: join that run.
+			if (isActive(task.status)) return this.steer(id, message, by);
+			if (!this.canContinue(task.id)) throw notResumable();
 			task.steers.push(text);
 			this.record(entry, { kind: "continue", text, at: Date.now() });
 			entry.pending = { text, kind: "continue" };
@@ -267,6 +289,7 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 		if (task.status !== "running") return task;
 		task.cancelledBy = by;
 		task.activity = "cancelling…";
+		entry.cancelRequested = true;
 		this.emit("update", task);
 		if (entry.starting) await entry.starting.catch(() => {});
 		try {
@@ -310,6 +333,7 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 		await Promise.allSettled(
 			entries.map(async (e) => {
 				clearTimeout(e.timer);
+				e.cancelRequested = true;
 				if (e.starting) await e.starting.catch(() => {});
 				if (e.task.status === "running") await e.handle?.abort().catch(() => {});
 				await e.finishing?.catch(() => {});
@@ -321,13 +345,35 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 	// --- internals -------------------------------------------------------------
 
 	private newEntry(task: Task, spec: TaskSpec): Entry {
-		return { task, spec, transcript: [], transcriptLoaded: true, runTurns: 0, wrapUpSent: false };
+		return { task, spec, transcript: [], transcriptLoaded: true, runTurns: 0, wrapUpSent: false, continuing: 0 };
 	}
 
 	private require(id: string): Entry {
 		const entry = this.entries.get(normalizeId(id));
 		if (!entry) throw new TaskError(`Unknown task "${id}"`, "unknown_task");
 		return entry;
+	}
+
+	/** Resolves when the task is no longer running. Rejects if that takes too long. */
+	private settled(entry: Entry): Promise<void> {
+		if (entry.task.status !== "running") return Promise.resolve();
+		return new Promise<void>((resolve, reject) => {
+			const done = (error?: Error) => {
+				clearTimeout(timer);
+				this.off("update", onUpdate);
+				if (error) reject(error);
+				else resolve();
+			};
+			const onUpdate = (task: Task) => {
+				if (task === entry.task && task.status !== "running") done();
+			};
+			const timer = setTimeout(
+				() => done(new TaskError(`Task ${entry.task.id} is finishing its run; send the message again`, "busy")),
+				SETTLE_WAIT_MS,
+			);
+			timer.unref?.();
+			this.on("update", onUpdate);
+		});
 	}
 
 	private record(entry: Entry, item: TranscriptEntry): void {
@@ -360,6 +406,7 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 		task.startedAt = Date.now();
 		task.endedAt = undefined;
 		task.activity = pending ? "continuing…" : "starting…";
+		entry.cancelRequested = false;
 		this.emit("update", task);
 
 		if (entry.handle) {
@@ -368,6 +415,8 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 		}
 		entry.starting = (async () => {
 			try {
+				// A release still under way (session dispose, worktree removal) finishes first.
+				if (entry.releasing) await entry.releasing;
 				const spec = { ...entry.spec, sessionFile: task.sessionFile ?? entry.spec.sessionFile };
 				if (spec.isolation === "worktree" || task.worktree) {
 					const workspace = this.options.workspace;
@@ -385,8 +434,8 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 				return;
 			}
 			entry.starting = undefined;
-			// Cancelled while the session was being created.
-			if (task.status !== "running") return;
+			// Cancelled (or shut down) while the session was being created: cancel() finishes the task.
+			if (task.status !== "running" || entry.cancelRequested) return;
 			this.beginRun(entry, pending?.text ?? task.prompt);
 		})();
 	}
@@ -481,6 +530,7 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 		task.status = status;
 		task.endedAt = Date.now();
 		task.activity = undefined;
+		entry.cancelRequested = false;
 		if (result.text !== undefined) task.resultText = result.text;
 		if (result.error !== undefined) task.error = result.error;
 		if (result.error) this.record(entry, { kind: "error", text: result.error, at: Date.now() });
@@ -514,9 +564,11 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 		this.pump();
 	}
 
-	/** Dispose sessions of the oldest finished tasks beyond `maxRetained`. */
+	/** Dispose sessions of the tasks that finished longest ago, beyond `maxRetained`. */
 	private async release(): Promise<void> {
-		const finished = [...this.entries.values()].filter((e) => e.handle && !isActive(e.task.status) && !e.finishing);
+		const finished = [...this.entries.values()]
+			.filter((e) => e.handle && !isActive(e.task.status) && !e.finishing && !e.continuing)
+			.sort((a, b) => (a.task.endedAt ?? 0) - (b.task.endedAt ?? 0));
 		const excess = finished.slice(0, Math.max(0, finished.length - this.maxRetained));
 		await Promise.allSettled(excess.map((e) => this.releaseEntry(e)));
 	}

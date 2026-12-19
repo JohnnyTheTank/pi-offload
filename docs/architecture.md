@@ -35,10 +35,10 @@ src/
 1. **delegate.** The tool calls `buildSpec()` in `offload.ts`, which resolves the agent, model, thinking level, limits, isolation, project trust, the `-e` extension paths and the session directory. Then it calls `TaskManager.start()`, which returns at once.
 2. **launch.** When a slot is free, the manager acquires a worktree if needed, then calls the session factory. `child-session.ts` builds a `DefaultResourceLoader` that discovers extensions like the CLI does and adds the CLI's built-in MCP, codemode and tool-search extensions. Its `extensionsOverride` hook removes pi-offload itself. The factory then creates the session with `createAgentSession` (sharing the main session's `ModelRuntime`) and calls `bindExtensions` so `session_start` fires and MCP servers connect.
 3. **run.** The manager sends the prompt. Session events are reduced to a few: `tool_start`, `tool_end`, `turn` (with usage), `retry`, `error`, `settled`. These update the task, its transcript and usage, and enforce the turn limit.
-4. **steer.** A running task gets `session.steer()`, which pi delivers before the next model call. A finished task is queued for a continuation run on the same session, reopened from its file if it was released.
+4. **steer.** A running task gets `session.steer()`, which pi delivers before the next model call. Subagent sessions run with steering mode `"all"`, so everything queued (a steer, scratchpad entries, the wrap-up request) arrives together. A finished task is queued for a continuation run on the same session, reopened from its file if it was released. A steer that arrives while a run is closing waits for it and then continues the task. A cancel that arrives while a run is starting waits until pi has started it, because pi ignores an abort before that.
 5. **finish.** `settled` ends the run. For worktree tasks, the provider commits and inspects the branch. Then `finished` fires.
-6. **report.** `offload.ts` writes the task record into the main session (`appendEntry("offload-task")`). If the result is long, it writes the full text to a file. It batches results that finish together into one `offload-result` message, sent with `deliverAs: "steer"` and `triggerTurn: true`.
-7. **release.** Beyond `maxRetained` finished tasks, the oldest sessions get a `session_shutdown` (so extensions can clean up) and are disposed. Worktrees are removed at the same time. Saved sessions stay on disk for continuations.
+6. **report.** `offload.ts` writes the task record into the main session (`appendEntry("offload-task")`). If the result is long, it writes the full text to a file. It batches results that finish together into one `offload-result` message, sent with `deliverAs: "steer"` and `triggerTurn: true`. While the main agent works, everything that became ready is handed over as one message at the end of its turn (`turn_end`, right before pi asks for queued messages).
+7. **release.** Beyond `maxRetained` finished tasks, the sessions that finished longest ago get a `session_shutdown` (so extensions can clean up) and are disposed. Worktrees are removed at the same time. Saved sessions stay on disk for continuations.
 
 ## Scratchpad
 
@@ -46,7 +46,11 @@ src/
 
 - registers `scratchpad_write` and `scratchpad_read`;
 - answers `before_agent_start` with a hidden `offload-scratchpad` message holding the unread entries (and, for subagents, the other active tasks), then moves the reader's position;
-- in `"push"` mode subscribes to the scratchpad. When another author writes while this agent runs, it takes the entry, batches entries for 250 ms and sends them with `pi.sendMessage(…, { deliverAs: "steer" })`, which pi delivers before the next model call. An idle agent declines, so nothing wakes a finished task.
+- in `"push"` mode sends the unread entries on `turn_end` after a turn with tool calls, with `pi.sendMessage(…, { deliverAs: "steer" })`. pi asks for queued messages right after that event, so they arrive with the next model call. After a turn without tool calls (the final report) nothing is sent: the entry stays unread for the next run. Nothing wakes a finished task.
+
+`offload.ts` subscribes as reader `main`. An entry a task addresses to `main` is handed to the main agent like a result: a visible `offload-scratchpad` message with `triggerTurn: true`, batched with `resultBatchMs`.
+
+The main agent's rules go into the system prompt as the section `background-subagents` (`event.systemPromptOptions.sections`), with the same text on every run, so the provider's prompt cache stays valid. The list of running tasks is not part of the prompt.
 
 `offload.ts` saves every entry as an `offload-scratchpad-entry` custom entry in the main session and each task's read position in its task record.
 

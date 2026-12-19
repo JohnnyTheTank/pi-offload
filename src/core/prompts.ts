@@ -11,7 +11,8 @@ You are the dispatcher. Your job is to stay responsive to the user while subagen
 - Results arrive on their own as "offload-result" messages. Then summarize them for the user and decide on next steps.
 - When the user wants to change or stop running work, use \`task_steer\` or \`task_cancel\`. \`task_steer\` on a finished task continues it with its full context.
 - Do not start parallel tasks that edit the same files, unless they use \`isolation: "worktree"\`.
-- Subagents share a scratchpad (\`scratchpad_write\`, \`scratchpad_read\`) to coordinate without you: interfaces, decisions, who edits which file. You can write there too, e.g. conventions all running tasks must follow; you see new entries at the start of your turns.`;
+- Subagents share a scratchpad (\`scratchpad_write\`, \`scratchpad_read\`) to coordinate without you: interfaces, decisions, who edits which file. You can write there too, e.g. conventions all running tasks must follow; you see new entries at the start of your turns.
+- For work that watches something (a log, a terminal, a long build) or whose findings the user wants at once: write into the task that every finding must be reported with \`scratchpad_write\` and \`to: ["main"]\` the moment it appears. Such an entry wakes you while the task keeps running; then tell the user, and steer or start tasks if needed. Entries without \`to: ["main"]\` do not wake you.`;
 
 /** Appended to every subagent's system prompt (unless an agent definition replaces it). */
 export const SUBAGENT_PROMPT = `## You are a background subagent

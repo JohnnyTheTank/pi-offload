@@ -29,18 +29,28 @@ describe("tool renderers", () => {
 	});
 
 	it("renders result messages with a coloured headline and a fold", () => {
-		let renderer: ((...a: unknown[]) => { render(w: number): string[] }) | undefined;
+		type Renderer = (...a: unknown[]) => { render(w: number): string[] };
+		const renderers: Record<string, Renderer> = {};
 		registerMessageRenderers({
-			registerMessageRenderer: (_t: string, fn: typeof renderer) => {
-				renderer = fn;
+			registerMessageRenderer: (type: string, fn: Renderer) => {
+				renderers[type] = fn;
 			},
 		} as never);
+		const renderer = renderers["offload-result"];
 		const content = `[offload] Task t1 "x" done\n${Array.from({ length: 12 }, (_, i) => `r${i}`).join("\n")}`;
 		const msg = { content, details: { tasks: [{ id: "t1", title: "x", status: "done" }] } };
 		const opts = { expanded: false, outputPad: 0, keyHint: () => "ctrl+o" };
 		const out = render(renderer!(msg, opts, theme));
 		expect(out).toContain('[offload] Task t1 "x" done');
 		expect(out).toContain("… 4 more lines (ctrl+o)");
+		const report = {
+			content:
+				'[scratchpad] A report from running background tasks (information):\n#3 t1 "Watch" → main: ERROR in line 5',
+		};
+		const shown = render(renderers["offload-scratchpad"]!(report, opts, theme));
+		expect(shown).toContain("✉ scratchpad");
+		expect(shown).toContain('#3 t1 "Watch" → main: ERROR in line 5');
+		expect(shown).not.toContain("information");
 		expect(statusColor("failed")).toBe("error");
 		expect(statusColor("interrupted")).toBe("warning");
 	});

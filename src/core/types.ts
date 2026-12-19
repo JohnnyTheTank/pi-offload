@@ -144,9 +144,9 @@ export type SubagentEvent =
 export interface SubagentHandle {
 	/** Start a run, or continue a finished one. Settles independently of the `settled` event. */
 	prompt(text: string): Promise<unknown>;
-	/** Inject a message into the running run. */
+	/** Inject a message into the running run. Resolves to `false` when no run is left to take it. */
 	steer(text: string): Promise<unknown>;
-	/** Abort the current run; resolves when idle. */
+	/** Abort the current run, also one that is still starting; resolves when idle. */
 	abort(): Promise<void>;
 	/** Shut down extensions (MCP connections...) and free the session. */
 	dispose(): Promise<void> | void;

@@ -13,9 +13,26 @@ All notable changes to pi-offload are documented here. The format follows [Keep 
 - A web demo in `demo/web` built with assistant-ui: chat with the main agent, cards for delegated tasks and their results, and a task panel with live transcripts, steering, continuing and cancelling. `npm run demo:web:mock` runs it with scripted models and no API key. See [demo/README.md](demo/README.md).
 - The web demo has a Scratchpad tab with all entries and a form to post a note to all tasks, and shows received entries in a task's transcript.
 
+- Reports to the main agent. A subagent that writes a scratchpad entry with `to: ["main"]` wakes the main agent while the task keeps running. A task that watches a log, a terminal or a build can tell you what it sees as it happens.
+
 ### Changed
 
 - Agents with a tool allowlist also get `scratchpad_write` and `scratchpad_read`.
+- The main agent's rules are a system prompt section with the same text on every run, and the list of running tasks is no longer part of the prompt. The provider's prompt cache now stays valid between runs, which lowers the main agent's cost and latency.
+- Subagents get everything queued for them (a steer, scratchpad entries, the wrap-up request) with their next model call. Before, each message took one model call.
+- Scratchpad entries reach a running subagent after a turn with tool calls, all in one message.
+- Results and reports that become ready while the main agent works are handed over as one message at the end of its turn.
+- The scratchpad write limit is 30 entries in 10 minutes per task (it was 30 per run), so a long watch task can keep reporting.
+- `maxRetained` defaults to 8 (it was 20), and the sessions that finished longest ago are released first.
+
+### Fixed
+
+- A task cancelled while its run was starting kept running unseen. The same happened when pi shut down at that moment.
+- A scratchpad entry that arrived during a subagent's final answer caused another turn and replaced the task's result with the reply to the entry.
+- A steer sent while a task saved its changes could reopen the task without its context, lose the work in its worktree or be dropped when a second steer followed.
+- A steer that arrived while a run was closing started a run nobody tracked.
+- A scratchpad entry written while a run was starting, or older than a filtered `scratchpad_read`, was marked as read without being shown.
+- A task that was still saving its changes when the session ended was restored as interrupted, and a result not yet handed to the main agent was lost.
 
 ## [0.2.0] - 2026-12-19
 

@@ -61,6 +61,12 @@ describe("pi-offload extension", () => {
 	let events: { name: string; id: string }[];
 	let release: () => void;
 	let gate: Promise<void>;
+	let release2: () => void;
+	let gate2: Promise<void>;
+	/** The main agent's answer to a `HOLD` prompt waits for this. */
+	let releaseMain: () => void;
+	let mainGate: Promise<void>;
+	let mainHolding: boolean;
 	const savedAgentDir = process.env.PI_CODING_AGENT_DIR;
 
 	beforeEach(async () => {
@@ -85,6 +91,9 @@ describe("pi-offload extension", () => {
 		subTools = {};
 		events = [];
 		gate = new Promise<void>((r) => (release = r));
+		gate2 = new Promise<void>((r) => (release2 = r));
+		mainGate = new Promise<void>((r) => (releaseMain = r));
+		mainHolding = false;
 
 		const faux = fauxProvider({ provider: "faux", models: [{ id: "brain" }] });
 		const brain: FauxResponseFactory = async (context, options) => {
@@ -97,9 +106,14 @@ describe("pi-offload extension", () => {
 				if (firstUser.includes("WRITE") && results.length === 0) {
 					return fauxAssistantMessage([fauxToolCall("write", { path: "b.txt", content: "b\n" })]);
 				}
-				if (firstUser.includes("SLOW") && results.length === 0) {
+				if (firstUser.includes("WATCH") && results.length === 0) {
+					return fauxAssistantMessage([
+						fauxToolCall("scratchpad_write", { text: "ERROR seen in the log", to: ["main"] }),
+					]);
+				}
+				if (/SLOW|WATCH/.test(firstUser) && results.length === (firstUser.includes("WATCH") ? 1 : 0)) {
 					await new Promise<void>((resolve, reject) => {
-						gate.then(resolve);
+						(firstUser.includes("SLOW2") ? gate2 : gate).then(resolve);
 						options?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
 					});
 				}
@@ -108,6 +122,10 @@ describe("pi-offload extension", () => {
 			mainSystem.push(system);
 			if (last?.role === "toolResult") return fauxAssistantMessage(`TOOL ${textOf(last.content)}`);
 			const text = textOf(last?.content);
+			if (text.startsWith("HOLD")) {
+				mainHolding = true;
+				await mainGate;
+			}
 			const call = text.match(/^CALL (\w+) (.*)$/s);
 			if (call) return fauxAssistantMessage([fauxToolCall(call[1]!, JSON.parse(call[2]!))]);
 			return fauxAssistantMessage("ok");
@@ -160,6 +178,8 @@ describe("pi-offload extension", () => {
 
 	afterEach(async () => {
 		release();
+		release2();
+		releaseMain();
 		await offload.tasks.shutdown();
 		main.dispose();
 		fs.rmSync(root, { recursive: true, force: true });
@@ -175,12 +195,85 @@ describe("pi-offload extension", () => {
 		main.messages
 			.filter((m) => (m as { customType?: string }).customType === "offload-result")
 			.map((m) => textOf((m as { content: unknown }).content));
+	const reports = () =>
+		main.messages
+			.filter((m) => (m as { customType?: string }).customType === "offload-scratchpad")
+			.map((m) => textOf((m as { content: unknown }).content));
 	const done = (id: string) => vi.waitFor(() => expect(offload.tasks.get(id)?.status).toBe("done"), WAIT);
 
 	it("adds the delegation rules and custom agents to the main prompt", async () => {
 		await main.prompt("hello");
 		expect(mainSystem[0]).toContain("Background subagents (pi-offload)");
 		expect(mainSystem[0]).toContain("- docs: Writes documentation (tools: read, write)");
+	});
+
+	it("sends the same system prompt whatever the tasks are doing", async () => {
+		await main.prompt("hello");
+		await call("delegate", { title: "Slow", task: "SLOW work" });
+		await vi.waitFor(() => expect(offload.tasks.get("t1")?.status).toBe("running"), WAIT);
+		await main.prompt("how is it going?");
+		release();
+		await done("t1");
+		await vi.waitFor(() => expect(results()).toHaveLength(1), WAIT);
+		await vi.waitFor(() => expect(main.isStreaming).toBe(false), WAIT);
+		await main.prompt("thanks");
+		expect(mainSystem.length).toBeGreaterThanOrEqual(5);
+		// One text for all runs: the provider's prompt cache stays valid.
+		expect(new Set(mainSystem).size).toBe(1);
+		expect(mainSystem[0]).toContain("<background-subagents>");
+		expect(mainSystem[0]).not.toContain("Background tasks right now");
+	});
+
+	it("wakes the main agent when a running task reports to it", async () => {
+		await call("delegate", { title: "Watch", task: "WATCH the log" });
+		await vi.waitFor(() => expect(reports()).toHaveLength(1), WAIT);
+		expect(reports()[0]).toContain('t1 "Watch" → main: ERROR seen in the log');
+		// The main agent took a turn for it while the task goes on.
+		await vi.waitFor(() => expect(main.getLastAssistantText()).toBe("ok"), WAIT);
+		expect(offload.tasks.get("t1")?.status).toBe("running");
+		const toolResult = offload.tasks.transcript("t1").find((e) => e.kind === "tool_result");
+		expect(toolResult).toMatchObject({ text: "#1 saved; delivered to main." });
+		expect(offload.scratchpad.unread("main")).toEqual([]);
+
+		release();
+		await done("t1");
+		await vi.waitFor(() => expect(results()).toHaveLength(1), WAIT);
+		await vi.waitFor(() => expect(main.isStreaming).toBe(false), WAIT);
+		// Told once: no second copy with the result or at the next prompt.
+		await main.prompt("thanks");
+		expect(reports()).toHaveLength(1);
+	});
+
+	it("hands over what finished while the main agent works as one message", async () => {
+		await call("delegate", { title: "One", task: "SLOW one" });
+		await call("delegate", { title: "Two", task: "SLOW2 two" });
+		const holding = main.prompt("HOLD on");
+		await vi.waitFor(() => expect(mainHolding).toBe(true), WAIT);
+		release();
+		await done("t1");
+		await new Promise((resolve) => setTimeout(resolve, 450)); // past the batch window
+		release2();
+		await done("t2");
+		await new Promise((resolve) => setTimeout(resolve, 450));
+		expect(results()).toHaveLength(0);
+		releaseMain();
+		await holding;
+		await vi.waitFor(() => expect(results()).toHaveLength(1), WAIT);
+		expect(results()[0]).toContain('Task t1 "One" done');
+		expect(results()[0]).toContain('Task t2 "Two" done');
+		await vi.waitFor(() => expect(main.isStreaming).toBe(false), WAIT);
+		expect(results()).toHaveLength(1);
+	});
+
+	it("keeps a result that was not handed over yet when the session ends", async () => {
+		await call("delegate", { title: "One", task: "first" });
+		await done("t1");
+		await offload.tasks.idle();
+		expect(results()).toHaveLength(0); // still inside the batch window
+		await main.reload();
+		expect(results()).toHaveLength(1);
+		expect(results()[0]).toContain('Task t1 "One" done');
+		expect(offload.tasks.get("t1")).toMatchObject({ status: "done" });
 	});
 
 	it("delegates with an agent definition and restricts its tools", async () => {

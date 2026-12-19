@@ -49,7 +49,7 @@ export type OffloadConfig = Required<Omit<OffloadConfigFile, "$schema" | "subage
 export const DEFAULT_CONFIG: OffloadConfig = {
 	defaultAgent: "general",
 	maxConcurrent: 4,
-	maxRetained: 20,
+	maxRetained: 8,
 	maxTurns: 200,
 	graceTurns: 3,
 	timeoutMinutes: 0,

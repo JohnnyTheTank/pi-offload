@@ -6,6 +6,8 @@ import type { TaskStatus } from "../core/types.ts";
 
 export const RESULT_MESSAGE = "offload-result";
 export const NOTE_MESSAGE = "offload-note";
+/** Scratchpad digests and deliveries; shown to the user when a task reports to the main agent. */
+export const SCRATCHPAD_MESSAGE = "offload-scratchpad";
 
 export interface ResultDetails {
 	tasks: { id: string; title: string; status: TaskStatus }[];
@@ -56,6 +58,12 @@ export function registerMessageRenderers(pi: ExtensionAPI): void {
 		box.addChild(new Markdown(shown.join("\n"), options.outputPad, 0, md));
 		if (more) box.addChild(new Text(more, options.outputPad, 0));
 		return box;
+	});
+	pi.registerMessageRenderer(SCRATCHPAD_MESSAGE, (message, options, theme) => {
+		const content = typeof message.content === "string" ? message.content : "";
+		const entries = content.split("\n").filter((line) => /^#\d+ /.test(line));
+		const lines = [theme.fg("accent", theme.bold("✉ scratchpad")), ...(entries.length ? entries : [content])];
+		return new Text(lines.join("\n"), options.outputPad, 0);
 	});
 }
 

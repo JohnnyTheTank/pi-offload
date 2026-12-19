@@ -17,6 +17,9 @@ class FakeSession implements SubagentHandle {
 	aborted = 0;
 	disposed = false;
 	promptError?: Error;
+	/** What steer() resolves to; `false` means the run just ended. */
+	steerResult: unknown;
+	disposeMs = 0;
 	constructor(
 		readonly emit: (e: SubagentEvent) => void,
 		readonly spec: TaskSpec,
@@ -27,13 +30,15 @@ class FakeSession implements SubagentHandle {
 		if (this.promptError) throw this.promptError;
 	}
 	async steer(text: string) {
-		this.steers.push(text);
+		if (this.steerResult !== false) this.steers.push(text);
+		return this.steerResult;
 	}
 	async abort() {
 		this.aborted++;
 		this.emit({ type: "settled", aborted: true });
 	}
-	dispose() {
+	async dispose() {
+		if (this.disposeMs) await new Promise((resolve) => setTimeout(resolve, this.disposeMs));
 		this.disposed = true;
 	}
 	finish(text = "ok") {
@@ -68,6 +73,9 @@ interface SetupOptions {
 	failCreate?: boolean;
 	workspace?: WorkspaceProvider;
 	sessionFile?: (task: Task) => string | undefined;
+	/** Session creation waits for this. */
+	creating?: Promise<void>;
+	disposeMs?: number;
 }
 
 function setup(opts: SetupOptions = {}) {
@@ -80,8 +88,10 @@ function setup(opts: SetupOptions = {}) {
 		loadTranscript: (task) => [{ kind: "assistant", text: `loaded ${task.id}`, at: 0 }],
 		createSession: async (task, spec, emit) => {
 			if (opts.failCreate) throw new Error("no model");
+			await opts.creating;
 			created.push({ id: task.id, spec });
 			const s = new FakeSession(emit, spec, opts.sessionFile?.(task));
+			s.disposeMs = opts.disposeMs ?? 0;
 			sessions.set(task.id, s);
 			return s;
 		},
@@ -386,6 +396,161 @@ describe("TaskManager", () => {
 		await stopping;
 		expect(finished.map((t) => [t.id, t.status, t.worktree?.commits])).toEqual([["t1", "done", 1]]);
 		expect(releases).toEqual(["offload/t1-a"]);
+	});
+
+	describe("races", () => {
+		const gate = () => {
+			let open!: () => void;
+			const wait = new Promise<void>((resolve) => {
+				open = resolve;
+			});
+			return { wait, open };
+		};
+		const slowWorkspace = (log: string[], commitMs = 60): WorkspaceProvider => {
+			const info: WorktreeInfo = { repoRoot: "/repo", path: "/wt/t1", branch: "offload/t1-a", base: "abc" };
+			return {
+				acquire: async (_t, _cwd, existing) => {
+					log.push("acquire");
+					return { cwd: "/wt/t1", info: existing ? { ...existing, removed: false } : info };
+				},
+				afterRun: async (_t, i) => {
+					await new Promise((resolve) => setTimeout(resolve, commitMs));
+					log.push("commit");
+					return i;
+				},
+				release: async (i) => {
+					log.push("release start");
+					await new Promise((resolve) => setTimeout(resolve, 30));
+					log.push("release end");
+					return { ...i, removed: true };
+				},
+			};
+		};
+
+		it("starts no run when the task is cancelled while its session is created", async () => {
+			const creating = gate();
+			const { tasks, sessions } = setup({ creating: creating.wait });
+			const task = tasks.start(spec("a"));
+			const cancelling = tasks.cancel("t1");
+			creating.open();
+			await cancelling;
+			expect(task.status).toBe("cancelled");
+			expect(sessions.get("t1")?.prompts).toEqual([]);
+		});
+
+		it("starts no run when shutdown comes while a session is created", async () => {
+			const creating = gate();
+			const { tasks, sessions } = setup({ creating: creating.wait });
+			tasks.start(spec("a"));
+			const stopping = tasks.shutdown();
+			creating.open();
+			await stopping;
+			expect(sessions.get("t1")?.prompts).toEqual([]);
+			expect(sessions.get("t1")?.disposed).toBe(true);
+		});
+
+		it("keeps the session of a task that is steered while it saves its changes", async () => {
+			const log: string[] = [];
+			const { tasks, created, session } = setup({ maxRetained: 0, workspace: slowWorkspace(log) });
+			const task = tasks.start(spec("a", { isolation: "worktree" }));
+			(await session("t1")).finish("first");
+			await tasks.steer("t1", "also add tests");
+			const s = await session("t1", 2);
+			// The same session with its context, not a new one that only knows the steer.
+			expect(created).toHaveLength(1);
+			expect(s.prompts).toEqual(["do a", "also add tests"]);
+			expect(s.disposed).toBe(false);
+			expect(log).toEqual(["acquire", "commit"]);
+			expect(task.runs).toBe(2);
+		});
+
+		it("delivers both of two steers that arrive while the task finishes", async () => {
+			const { tasks, session } = setup({ workspace: slowWorkspace([]) });
+			const task = tasks.start(spec("a", { isolation: "worktree" }));
+			(await session("t1")).finish("first");
+			await Promise.all([tasks.steer("t1", "one"), tasks.steer("t1", "two")]);
+			const s = await session("t1", 2);
+			expect(s.prompts).toEqual(["do a", "one"]);
+			expect(s.steers).toEqual(["two"]);
+			expect(task.runs).toBe(2);
+			expect(task.status).toBe("running");
+		});
+
+		it("joins two steers into one continuation when no slot is free", async () => {
+			const { tasks, session } = setup({ maxConcurrent: 1, workspace: slowWorkspace([]) });
+			tasks.start(spec("a", { isolation: "worktree" }));
+			tasks.start(spec("b"));
+			(await session("t1")).finish("first");
+			await Promise.all([tasks.steer("t1", "one"), tasks.steer("t1", "two")]);
+			(await session("t2")).finish();
+			const s = await session("t1", 2);
+			expect(s.prompts[1]).toBe("one\n\nAdditional instruction: two");
+		});
+
+		it("waits for a release under way before it reopens the session", async () => {
+			const log: string[] = [];
+			const { tasks, created, session } = setup({
+				maxRetained: 0,
+				disposeMs: 30,
+				workspace: slowWorkspace(log, 0),
+				sessionFile: (t) => `/sessions/${t.id}.jsonl`,
+			});
+			const task = tasks.start(spec("a", { isolation: "worktree" }));
+			const first = await session("t1");
+			first.finish("first");
+			await vi.waitFor(() => expect(log).toContain("commit"));
+			await new Promise((resolve) => setTimeout(resolve, 5)); // the release has begun
+			await tasks.steer("t1", "go on");
+			await vi.waitFor(() => expect(created).toHaveLength(2));
+			expect(log).toEqual(["acquire", "commit", "release start", "release end", "acquire"]);
+			expect(first.disposed).toBe(true);
+			expect(task.worktree?.removed).toBe(false);
+		});
+
+		it("continues the task when its run ended just before the steer arrived", async () => {
+			const { tasks, session } = setup();
+			const task = tasks.start(spec("a"));
+			const s = await session("t1");
+			s.steerResult = false;
+			const steering = tasks.steer("t1", "one more thing");
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			expect(task.steers).toEqual([]);
+			s.finish("first");
+			await steering;
+			await session("t1", 2);
+			expect(s.prompts).toEqual(["do a", "one more thing"]);
+			expect(task.steers).toEqual(["one more thing"]);
+			expect(task.runs).toBe(2);
+		});
+
+		it("gives up with a typed error when an ending run never settles", async () => {
+			vi.useFakeTimers();
+			try {
+				const { tasks, sessions } = setup();
+				tasks.start(spec("a"));
+				await vi.advanceTimersByTimeAsync(1);
+				sessions.get("t1")!.steerResult = false;
+				const failed = tasks.steer("t1", "hello").catch((err: TaskError) => err);
+				await vi.advanceTimersByTimeAsync(16_000);
+				expect(await failed).toMatchObject({ code: "busy" });
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it("releases the session that finished first, not the one created first", async () => {
+			const { tasks, session, finishedCount } = setup({ maxRetained: 1 });
+			tasks.start(spec("a"));
+			tasks.start(spec("b"));
+			const [a, b] = [await session("t1"), await session("t2")];
+			b.finish();
+			await finishedCount(1);
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			a.finish();
+			await finishedCount(2);
+			await vi.waitFor(() => expect(b.disposed).toBe(true));
+			expect(a.disposed).toBe(false);
+		});
 	});
 
 	it("refuses worktree isolation without a workspace provider", () => {

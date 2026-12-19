@@ -44,9 +44,19 @@ Without isolation, subagents share the working tree. Use `isolation: "worktree"`
 
 ## Tasks don't use the scratchpad, or use it too much
 
-Subagents post when the task calls for coordination. If parallel tasks depend on each other, say so in the task ("t2 will need the endpoint names; post them on the scratchpad"). If they chat too much, set `"scratchpad": "pull"` (no delivery while running) or `"off"`. A subagent can write at most 30 entries per run. An agent with its own `tools:` list still gets the two scratchpad tools.
+Subagents post when the task calls for coordination. If parallel tasks depend on each other, say so in the task ("t2 will need the endpoint names; post them on the scratchpad"). If they chat too much, set `"scratchpad": "pull"` (no delivery while running) or `"off"`. A subagent can write at most 30 entries in 10 minutes. An agent with its own `tools:` list still gets the two scratchpad tools.
 
 A subagent waiting for another task's entry is not woken by it when it is idle. Tell it to check again with `scratchpad_read`, or let the main agent continue it with `task_steer`.
+
+## A watch task reports only when it is done
+
+The main agent is woken by a scratchpad entry only when a task addresses it (`to: ["main"]`) and `scratchpad` is `"push"`. The main agent is told to ask for that in watch tasks; if a task still keeps its findings for the final report, say it in your request ("tell me about every error as it appears") or steer the task: `/steer t1 report each finding to main right away`.
+
+A subagent that runs one long command (`tail -f`, `sleep 600`) cannot report or receive anything until the command ends. Ask for short checks in a loop instead.
+
+## The main agent is slow to react
+
+Every reaction of the main agent is a model call with its whole conversation. A main model with high thinking takes many seconds to delegate or to pass on a message. Use a fast model or a low thinking level for the main agent and put the strong model on the subagents (`subagentModel`, or `model:` in an agent file). `npm run test:live:audit` in the repository measures the latencies for your models.
 
 ## The task browser shortcut does nothing
 

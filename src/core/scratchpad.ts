@@ -146,13 +146,16 @@ export function isFor(entry: ScratchpadEntry, reader: string): boolean {
 	return !entry.to?.length || entry.to.includes(reader);
 }
 
+/** Names agents use for the main agent, who also speaks for the user. */
+const MAIN_ALIASES = new Set(["main", "dispatcher", "main agent", "main-agent", "orchestrator", "user"]);
+
 function normalizeTargets(to: readonly string[] | undefined): string[] | undefined {
 	const ids = [
 		...new Set(
 			(to ?? [])
 				.map((t) => t.trim().toLowerCase())
 				.filter(Boolean)
-				.map((t) => (/^\d+$/.test(t) ? `t${t}` : t)),
+				.map((t) => (MAIN_ALIASES.has(t) ? "main" : /^\d+$/.test(t) ? `t${t}` : t)),
 		),
 	];
 	return ids.length ? ids : undefined;
