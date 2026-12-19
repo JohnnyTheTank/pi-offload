@@ -95,6 +95,8 @@ export interface TaskManagerEvents {
 	update: [task: Task];
 	/** A run ended (done, failed or cancelled). Fires again after each continuation. */
 	finished: [task: Task];
+	/** A steering message was accepted. `by` is "agent" for the task_steer tool. */
+	steered: [task: Task, message: string, by: "agent" | "user"];
 }
 
 interface Entry {
@@ -126,7 +128,9 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 			title: spec.title.trim() || "task",
 			prompt: spec.prompt,
 			cwd: spec.cwd,
-			modelLabel: spec.model ? `${spec.model.provider}/${spec.model.id}` : undefined,
+			modelLabel: spec.model
+				? `${spec.model.provider}/${spec.model.id}${spec.thinkingLevel ? `:${spec.thinkingLevel}` : ""}`
+				: undefined,
 			status: "queued",
 			createdAt: Date.now(),
 			toolCalls: 0,
@@ -157,7 +161,13 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 	 * Steer a task. Running → the message is injected into the current run.
 	 * Finished → the subagent continues with its full context. Queued → appended to the prompt.
 	 */
-	async steer(id: string, message: string): Promise<Task> {
+	async steer(id: string, message: string, by: "agent" | "user" = "user"): Promise<Task> {
+		const task = await this.applySteer(id, message);
+		this.emit("steered", task, message.trim(), by);
+		return task;
+	}
+
+	private async applySteer(id: string, message: string): Promise<Task> {
 		const entry = this.require(id);
 		const { task } = entry;
 		const text = message.trim();

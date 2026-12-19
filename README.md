@@ -16,7 +16,7 @@ Die Subagents laufen **im selben Prozess über das pi SDK** (`createAgentSession
 - **`delegate`** startet einen Subagent und kehrt **sofort** mit einer Task-ID zurück. Der Hauptagent antwortet kurz und beendet seinen Turn.
 - Ist ein Subagent fertig, schickt die Erweiterung das Ergebnis als `dispatch-result`-Nachricht in den Hauptthread (`deliverAs: "steer"`, `triggerTurn: true`). Der Hauptagent fasst es dann von selbst zusammen.
 - Der Hauptagent **behält alle Tools**. Ein Zusatz im System-Prompt legt ihm nahe, alles Größere zu delegieren und Kleinigkeiten selbst zu erledigen.
-- Subagents erben Modell, Thinking-Level, Zugangsdaten (`ModelRuntime`) und Arbeitsverzeichnis des Hauptagenten. Sie laden `AGENTS.md` und Skills, aber **keine** Extensions, können also nicht selbst weiter delegieren.
+- Subagents erben Zugangsdaten (`ModelRuntime`) und Arbeitsverzeichnis des Hauptagenten, und standardmäßig auch Modell und Thinking-Level. Sie laden `AGENTS.md` und Skills, aber **keine** Extensions, können also nicht selbst weiter delegieren.
 - Es laufen höchstens 4 Subagents gleichzeitig (einstellbar), weitere warten in der Queue.
 
 ## Steuerung
@@ -27,10 +27,27 @@ Die Subagents laufen **im selben Prozess über das pi SDK** (`createAgentSession
 | `task_steer` – laufenden Task umlenken, fertigen fortsetzen | `/steer <id> <text>` |
 | `task_cancel` – abbrechen | `/cancel <id\|all>` |
 
-- **Steer bei laufendem Task:** Die Nachricht wird nach dem aktuellen Schritt eingespeist, also bevor der Subagent das Modell das nächste Mal fragt.
+- **Steer bei laufendem Task:** Die Nachricht wird nach dem aktuellen Schritt eingespeist, also bevor der Subagent das Modell das nächste Mal fragt. Der Subagent wird zusätzlich angewiesen, im Abschlussbericht trotzdem den ganzen Auftrag abzudecken.
+- **Direkte Eingriffe** (`/steer`, `tasks.steer()` aus einem SDK-Host) landen als Notiz im Kontext des Hauptagenten. So versteht er das Ergebnis, obwohl er die Anweisung nicht selbst gegeben hat.
 - **Steer bei fertigem Task:** Der Subagent macht mit seinem vollen Kontext weiter und meldet sich erneut.
 - **Steer bei wartendem Task:** Der Text wird an den Auftrag angehängt.
 - In der TUI zeigt ein Widget über dem Editor die laufenden Tasks mit ihrer aktuellen Aktivität. In der Fußzeile steht, wie viele laufen.
+
+## Anderes Modell für die Subagents
+
+Haupt- und Subagents können verschiedene Modelle und Provider nutzen, z. B. einen schnellen Dispatcher und gründliche Arbeiter. Das Format ist `provider/id[:thinking]`. Die erste gesetzte Quelle gilt:
+
+1. `model`-Parameter im `delegate`-Aufruf, nur wenn du den Hauptagent ausdrücklich darum bittest
+2. `createDispatch({ model: "anthropic/claude-sonnet-5-5:medium" })` im SDK
+3. pi-Flag `--subagent-model anthropic/claude-sonnet-5-5:medium`
+4. Umgebungsvariable `PI_DISPATCH_SUBAGENT_MODEL`
+5. sonst das aktuelle Modell des Hauptagenten
+
+```bash
+pi --model google/gemini-4-neon:high --subagent-model anthropic/claude-sonnet-5-5:medium
+```
+
+Beide Provider brauchen Zugangsdaten, z. B. `GEMINI_API_KEY` und `ANTHROPIC_API_KEY`. Die Subagents nutzen dieselbe `ModelRuntime` wie der Hauptagent.
 
 ## Installation in pi
 
@@ -73,7 +90,8 @@ await dispatch.tasks.cancel("t1");
 |---|---|---|
 | `maxConcurrent` | 4 | gleichzeitig laufende Subagents |
 | `maxRetained` | 20 | fertige Tasks, deren Session für Fortsetzungen erhalten bleibt |
-| `model`, `thinkingLevel` | wie Hauptagent | Modell der Subagents |
+| `model` | siehe oben | Modell der Subagents: `Model` oder `"provider/id[:thinking]"` |
+| `thinkingLevel` | aus `model`, sonst wie Hauptagent | Thinking-Level der Subagents |
 | `modelRuntime` | die des Hauptagenten | Zugangsdaten und Provider |
 | `subagent.tools` | pi-Standard | Tool-Allowlist der Subagents |
 | `subagent.appendSystemPrompt` / `systemPrompt` | – | Prompt der Subagents erweitern oder ersetzen |

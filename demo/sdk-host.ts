@@ -11,7 +11,10 @@
  *   /stop                abort the main agent's current turn
  *   /quit
  *
- * Model: PI_DISPATCH_MODEL=provider/id (default google/gemini-flash-latest).
+ * Models (provider/id[:thinking]):
+ *   PI_DISPATCH_MODEL           main agent (default google/gemini-flash-latest:low)
+ *   PI_DISPATCH_SUBAGENT_MODEL  subagents (default: same as the main agent)
+ *   e.g. PI_DISPATCH_MODEL=google/gemini-4-neon:high PI_DISPATCH_SUBAGENT_MODEL=anthropic/claude-sonnet-5-5:medium
  * Credentials: GEMINI_API_KEY in ../.env, or anything pi knows (~/.pi/agent/auth.json, env vars).
  */
 import fs from "node:fs";
@@ -26,14 +29,15 @@ import {
 	ModelRuntime,
 	SessionManager,
 } from "@earendil-works/pi-coding-agent";
-import { createDispatch, formatTaskList, type Task, taskDetail } from "../src/index.ts";
+import { createDispatch, formatTaskList, resolveModelSpec, type Task, taskDetail } from "../src/index.ts";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const envFile = path.join(here, "..", ".env");
 if (fs.existsSync(envFile)) process.loadEnvFile(envFile);
 
 const cwd = path.resolve(process.env.PI_DISPATCH_CWD ?? path.join(here, "playground"));
-const modelSpec = process.env.PI_DISPATCH_MODEL ?? "google/gemini-flash-latest";
+const modelSpec = process.env.PI_DISPATCH_MODEL ?? "google/gemini-flash-latest:low";
+const subagentSpec = process.env.PI_DISPATCH_SUBAGENT_MODEL;
 
 // --- terminal helpers ---------------------------------------------------------
 const c = (code: number) => (s: string) => (process.stdout.isTTY ? `\x1b[${code}m${s}\x1b[0m` : s);
@@ -58,18 +62,27 @@ function log(text: string): void {
 
 // --- set up pi ----------------------------------------------------------------
 const runtime = await ModelRuntime.create();
-const [provider, ...rest] = modelSpec.split("/");
-const model = provider && rest.length ? runtime.getModel(provider, rest.join("/")) : undefined;
-if (!model) {
-	console.error(`Unknown model "${modelSpec}". Set PI_DISPATCH_MODEL=provider/id.`);
+const find = (p: string, id: string) => runtime.getModel(p, id);
+let main: ReturnType<typeof resolveModelSpec>;
+let sub: ReturnType<typeof resolveModelSpec> | undefined;
+try {
+	main = resolveModelSpec(modelSpec, find);
+	sub = subagentSpec ? resolveModelSpec(subagentSpec, find) : undefined;
+} catch (err) {
+	console.error(`${(err as Error).message} Check PI_DISPATCH_MODEL / PI_DISPATCH_SUBAGENT_MODEL.`);
 	process.exit(1);
 }
-if (!runtime.hasConfiguredAuth(model.provider)) {
-	console.error(`No credentials for "${model.provider}". Put the key into ${envFile} (see .env.example) or run pi /login.`);
-	process.exit(1);
+const model = main.model;
+for (const m of [main.model, sub?.model]) {
+	if (m && !runtime.hasConfiguredAuth(m.provider)) {
+		console.error(`No credentials for "${m.provider}". Put the key into ${envFile} (see .env.example) or run pi /login.`);
+		process.exit(1);
+	}
 }
 
-const dispatch = createDispatch({ maxConcurrent: 3 });
+// Subagent model: an explicit option here; without it, createDispatch would also read
+// PI_DISPATCH_SUBAGENT_MODEL itself, and otherwise use the main agent's model.
+const dispatch = createDispatch({ maxConcurrent: 3, model: subagentSpec });
 const loader = new DefaultResourceLoader({
 	cwd,
 	agentDir: getAgentDir(),
@@ -83,7 +96,7 @@ const { session } = await createAgentSession({
 	cwd,
 	modelRuntime: runtime,
 	model,
-	thinkingLevel: "low",
+	thinkingLevel: main.thinkingLevel ?? "low",
 	resourceLoader: loader,
 	sessionManager: SessionManager.inMemory(cwd),
 });
@@ -91,7 +104,11 @@ const { session } = await createAgentSession({
 showMainAgent(session);
 showTasks();
 
-log(`${bold("pi-dispatch SDK demo")} · model ${model.provider}/${model.id} · cwd ${path.relative(process.cwd(), cwd) || "."}`);
+const label = (r: typeof main | undefined, fallback: string) =>
+	r ? `${r.model.provider}/${r.model.id}:${r.thinkingLevel ?? fallback}` : "same as main";
+log(
+	`${bold("pi-dispatch SDK demo")} · main ${label(main, "low")} · subagents ${label(sub, session.thinkingLevel)} · cwd ${path.relative(process.cwd(), cwd) || "."}`,
+);
 log(dim("Type to talk to the agent (also while it works). /tasks /steer <id> <text> /cancel <id|all> /stop /quit"));
 
 // --- input loop -----------------------------------------------------------------

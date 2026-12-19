@@ -97,7 +97,12 @@ export function wrapSession(
 				emit({
 					type: "turn",
 					usage: msg.usage
-						? { input: msg.usage.input ?? 0, output: msg.usage.output ?? 0, cost: msg.usage.cost?.total ?? 0 }
+						? {
+								// Count cached prompt tokens too; with prompt caching `input` alone is tiny.
+								input: (msg.usage.input ?? 0) + (msg.usage.cacheRead ?? 0) + (msg.usage.cacheWrite ?? 0),
+								output: msg.usage.output ?? 0,
+								cost: msg.usage.cost?.total ?? 0,
+							}
 						: undefined,
 				});
 				break;
@@ -119,7 +124,9 @@ export function wrapSession(
 	return {
 		// "steer" only applies if a run is active; otherwise this starts a new run.
 		prompt: (text) => session.prompt(text, { expandPromptTemplates: false, streamingBehavior: "steer", source: "extension" }),
-		steer: async (text) => {
+		steer: async (raw) => {
+			// Without this, the final message tends to cover only the last instruction.
+			const text = `${raw}\n\n(Instruction added while you work. Your final message must still report on the whole task.)`;
 			if (session.isStreaming) return session.steer(text, undefined, { source: "extension" });
 			// Run is still starting (pi counts that as busy, so this joins it) or just ended.
 			// Not awaited: prompt() would resolve only after the whole run.

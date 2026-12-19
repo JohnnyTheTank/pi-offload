@@ -1,0 +1,40 @@
+import type { Model } from "@earendil-works/pi-ai";
+import type { ThinkingLevel } from "./task-manager.ts";
+
+export const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+export interface ModelSpec {
+	provider: string;
+	id: string;
+	thinkingLevel?: ThinkingLevel;
+}
+
+/** Parses "provider/id" or "provider/id:thinking", e.g. "anthropic/claude-sonnet-5-5:medium". */
+export function parseModelSpec(spec: string): ModelSpec {
+	const s = spec.trim();
+	let thinkingLevel: ThinkingLevel | undefined;
+	let rest = s;
+	const colon = s.lastIndexOf(":");
+	if (colon > s.indexOf("/")) {
+		const level = s.slice(colon + 1) as ThinkingLevel;
+		if (!THINKING_LEVELS.includes(level)) {
+			throw new Error(`Unknown thinking level "${level}" in "${spec}". Use one of ${THINKING_LEVELS.join(", ")}.`);
+		}
+		thinkingLevel = level;
+		rest = s.slice(0, colon);
+	}
+	const slash = rest.indexOf("/");
+	if (slash <= 0 || slash === rest.length - 1) throw new Error(`Invalid model "${spec}". Use provider/id[:thinking].`);
+	return { provider: rest.slice(0, slash), id: rest.slice(slash + 1), thinkingLevel };
+}
+
+/** Resolves a spec string with a model lookup (ModelRegistry.find or ModelRuntime.getModel). */
+export function resolveModelSpec(
+	spec: string,
+	find: (provider: string, id: string) => Model<any> | undefined,
+): { model: Model<any>; thinkingLevel?: ThinkingLevel } {
+	const parsed = parseModelSpec(spec);
+	const model = find(parsed.provider, parsed.id);
+	if (!model) throw new Error(`Unknown model "${parsed.provider}/${parsed.id}".`);
+	return { model, thinkingLevel: parsed.thinkingLevel };
+}

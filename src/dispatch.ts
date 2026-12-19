@@ -1,6 +1,7 @@
 import type { Model } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext, ExtensionFactory, ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { registerCommands } from "./commands.ts";
+import { resolveModelSpec } from "./model-spec.ts";
 import { DELEGATION_PROMPT, resultMessage, taskLine } from "./prompt.ts";
 import { createSdkSessionFactory, type SubagentOptions } from "./subagent-session.ts";
 import { type SessionFactory, type Task, TaskManager, type ThinkingLevel } from "./task-manager.ts";
@@ -17,9 +18,12 @@ export interface DispatchOptions {
 	 * use the same credentials and providers; if that is not reachable, pi's default from agentDir.
 	 */
 	modelRuntime?: ModelRuntime;
-	/** Subagent model. Default: the main session's current model. */
-	model?: Model<any>;
-	/** Subagent thinking level. Default: the main session's current level. */
+	/**
+	 * Subagent model: a Model, or "provider/id[:thinking]" like "anthropic/claude-sonnet-5-5:medium".
+	 * Default: the `--subagent-model` flag, then env PI_DISPATCH_SUBAGENT_MODEL, then the main model.
+	 */
+	model?: Model<any> | string;
+	/** Subagent thinking level. Default: from the model string, else the main session's level. */
 	thinkingLevel?: ThinkingLevel;
 	/** How subagent sessions are built (tools, prompt, extensions...). */
 	subagent?: SubagentOptions;
@@ -40,6 +44,8 @@ export interface Dispatch {
 	tasks: TaskManager;
 }
 
+const SUBAGENT_MODEL_FLAG = "subagent-model";
+
 export function createDispatch(options: DispatchOptions = {}): Dispatch {
 	const tasks = new TaskManager({
 		createSession: options.createSession ?? createSdkSessionFactory(options.subagent),
@@ -49,14 +55,33 @@ export function createDispatch(options: DispatchOptions = {}): Dispatch {
 	const resultMax = options.resultMaxChars ?? 8000;
 	const delegationPrompt = options.delegationPrompt === undefined ? DELEGATION_PROMPT : options.delegationPrompt;
 
-	const baseSpec = (ctx: ExtensionContext) => ({
-		cwd: ctx.cwd,
-		model: options.model ?? ctx.model,
-		thinkingLevel: options.thinkingLevel ?? (ctx.thinkingLevel as ThinkingLevel | undefined),
-		modelRuntime: options.modelRuntime ?? runtimeOf(ctx),
-	});
-
 	const extension: ExtensionFactory = (pi: ExtensionAPI) => {
+		pi.registerFlag(SUBAGENT_MODEL_FLAG, {
+			type: "string",
+			description: "Model for pi-dispatch subagents: provider/id[:thinking]",
+		});
+
+		const baseSpec = (ctx: ExtensionContext) => {
+			const flag = pi.getFlag(SUBAGENT_MODEL_FLAG);
+			const configured =
+				options.model ?? (typeof flag === "string" && flag ? flag : undefined) ?? process.env.PI_DISPATCH_SUBAGENT_MODEL;
+			let model = ctx.model;
+			let thinkingLevel = options.thinkingLevel;
+			if (typeof configured === "string" && configured.trim()) {
+				const resolved = resolveModelSpec(configured, (p, id) => ctx.modelRegistry.find(p, id));
+				model = resolved.model;
+				thinkingLevel ??= resolved.thinkingLevel;
+			} else if (configured) {
+				model = configured as Model<any>;
+			}
+			return {
+				cwd: ctx.cwd,
+				model,
+				thinkingLevel: thinkingLevel ?? (ctx.thinkingLevel as ThinkingLevel | undefined),
+				modelRuntime: options.modelRuntime ?? runtimeOf(ctx),
+			};
+		};
+
 		registerTools(pi, { tasks, baseSpec, resultMax });
 		if (options.commands !== false) registerCommands(pi, tasks);
 		registerRenderers(pi);
@@ -66,12 +91,24 @@ export function createDispatch(options: DispatchOptions = {}): Dispatch {
 			if (task.status === "cancelled" && task.cancelledBy === "agent") return; // the agent knows already
 			const details: ResultDetails = { id: task.id, title: task.title, status: task.status };
 			const message = { customType: "dispatch-result", content: resultMessage(task, resultMax), display: true, details };
-			if (task.status === "cancelled") pi.sendMessage(message, { deliverAs: "nextTurn" });
+			// Cancelled by the user: record it in context, but no need to start a turn.
+			if (task.status === "cancelled") pi.sendMessage(message, { triggerTurn: false });
 			else pi.sendMessage(message, { deliverAs: "steer", triggerTurn: true });
 		};
 		const onUpdate = (task: Task) => pi.events.emit("dispatch:update", { ...task });
+		// Direct steering (/steer, tasks.steer() from an SDK host) bypasses the main agent. Put a note
+		// into its context so it understands the result. `triggerTurn: false` appends it now (idle) or
+		// after the current turn; "nextTurn" would wait for the next user prompt and miss result turns.
+		const onSteered = (task: Task, message: string, by: "agent" | "user") => {
+			if (by !== "user") return;
+			pi.sendMessage(
+				{ customType: "dispatch-note", content: `[dispatch] The user steered task ${task.id} directly: ${message}`, display: false },
+				{ triggerTurn: false },
+			);
+		};
 		tasks.on("finished", onFinished);
 		tasks.on("update", onUpdate);
+		tasks.on("steered", onSteered);
 
 		let stopTui: (() => void) | undefined;
 		pi.on("session_start", (_event, ctx) => {
@@ -93,6 +130,7 @@ export function createDispatch(options: DispatchOptions = {}): Dispatch {
 			stopTui = undefined;
 			tasks.off("finished", onFinished);
 			tasks.off("update", onUpdate);
+			tasks.off("steered", onSteered);
 			await tasks.shutdown();
 		});
 	};

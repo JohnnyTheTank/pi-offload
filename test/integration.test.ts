@@ -38,19 +38,24 @@ describe("pi-dispatch with the real SDK", () => {
 	let main: AgentSession;
 	let dispatch: Dispatch;
 	let subCalls: string[];
+	let subModels: string[];
+	let runtime: ModelRuntime;
+	let loaderFor: (d: Dispatch) => Promise<DefaultResourceLoader>;
 	let g: ReturnType<typeof gate>;
 
 	beforeEach(async () => {
 		dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-dispatch-test-"));
 		subCalls = [];
+		subModels = [];
 		g = gate();
 
-		const faux = fauxProvider({ provider: "faux", models: [{ id: "brain" }] });
-		const brain: FauxResponseFactory = async (context, options) => {
+		const faux = fauxProvider({ provider: "faux", models: [{ id: "brain" }, { id: "worker", reasoning: true }] });
+		const brain: FauxResponseFactory = async (context, options, _state, model) => {
 			const all = JSON.stringify(context.messages);
 			const last = JSON.stringify(context.messages.at(-1));
 			if (all.includes("You are a background subagent")) {
 				subCalls.push(last);
+				subModels.push(`${model.id}:${options?.reasoning ?? "off"}`);
 				if (all.includes("STEER: use blue")) return fauxAssistantMessage("sub result: blue");
 				await g.wait(options?.signal);
 				return fauxAssistantMessage("sub result: red");
@@ -62,7 +67,7 @@ describe("pi-dispatch with the real SDK", () => {
 		};
 		faux.setResponses(Array.from({ length: 40 }, () => brain));
 
-		const runtime = await ModelRuntime.create({
+		runtime = await ModelRuntime.create({
 			authPath: path.join(dir, "auth.json"),
 			modelsPath: null,
 			allowModelNetwork: false,
@@ -72,24 +77,33 @@ describe("pi-dispatch with the real SDK", () => {
 		// No modelRuntime option: the subagent must pick up the main session's runtime,
 		// otherwise it would not know the faux provider at all.
 		dispatch = createDispatch({ subagent: { agentDir: dir, contextFiles: false, skills: false } });
-		const loader = new DefaultResourceLoader({
-			cwd: dir,
-			agentDir: dir,
-			noExtensions: true,
-			noSkills: true,
-			noContextFiles: true,
-			extensionFactories: [dispatch.extension],
-		});
-		await loader.reload();
-		({ session: main } = await createAgentSession({
+		loaderFor = async (d) => {
+			const loader = new DefaultResourceLoader({
+				cwd: dir,
+				agentDir: dir,
+				noExtensions: true,
+				noSkills: true,
+				noContextFiles: true,
+				extensionFactories: [d.extension],
+			});
+			await loader.reload();
+			return loader;
+		};
+		main = await mainSession(dispatch, faux.getModel("brain")!);
+	});
+
+	async function mainSession(d: Dispatch, model: ReturnType<typeof runtime.getModel>) {
+		const { session } = await createAgentSession({
 			cwd: dir,
 			agentDir: dir,
 			modelRuntime: runtime,
-			model: faux.getModel(),
-			resourceLoader: loader,
+			model,
+			thinkingLevel: "off",
+			resourceLoader: await loaderFor(d),
 			sessionManager: SessionManager.inMemory(dir),
-		}));
-	});
+		});
+		return session;
+	}
 
 	afterEach(async () => {
 		await dispatch.tasks.shutdown();
@@ -120,6 +134,10 @@ describe("pi-dispatch with the real SDK", () => {
 		expect(dispatch.tasks.get("t1")!.resultText).toBe("sub result: blue");
 		expect(subCalls.at(-1)).toContain("STEER: use blue");
 
+		// The main agent was told about the direct steering before the result turn.
+		const notes = main.messages.filter((m) => (m as { customType?: string }).customType === "dispatch-note");
+		expect(JSON.stringify(notes)).toContain("STEER: use blue");
+
 		// The result arrived in the main session and triggered a turn on its own.
 		await vi.waitFor(() => expect(lastAssistantText(main)).toBe("Summary: blue"), WAIT);
 	});
@@ -130,6 +148,20 @@ describe("pi-dispatch with the real SDK", () => {
 		const task = await dispatch.tasks.cancel("t1", "user");
 		expect(task.status).toBe("cancelled");
 		expect(main.isStreaming).toBe(false);
+	});
+
+	it("runs subagents on a different model and thinking level than the main agent", async () => {
+		main.dispose();
+		await dispatch.tasks.shutdown();
+		dispatch = createDispatch({ model: "faux/worker:high", subagent: { agentDir: dir, contextFiles: false, skills: false } });
+		main = await mainSession(dispatch, runtime.getModel("faux", "brain"));
+
+		await main.prompt("please paint");
+		g.open();
+		await vi.waitFor(() => expect(dispatch.tasks.get("t1")!.status).toBe("done"), WAIT);
+		expect(dispatch.tasks.get("t1")!.modelLabel).toBe("faux/worker:high");
+		expect(subModels[0]).toBe("worker:high");
+		expect(main.model?.id).toBe("brain");
 	});
 
 	it("continues a finished task with its context", async () => {

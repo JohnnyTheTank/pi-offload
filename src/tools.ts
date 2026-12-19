@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { resolveModelSpec, THINKING_LEVELS } from "./model-spec.ts";
 import { formatTaskList, taskDetail } from "./prompt.ts";
 import type { TaskManager, TaskSpec, ThinkingLevel } from "./task-manager.ts";
 
@@ -36,11 +37,13 @@ export function registerTools(pi: ExtensionAPI, deps: ToolDeps): void {
 				description: "Complete, self-contained instructions: goal, relevant files, constraints, definition of done, what to report.",
 			}),
 			cwd: Type.Optional(Type.String({ description: "Working directory, relative to the current one. Default: current." })),
-			model: Type.Optional(Type.String({ description: "Model as provider/id. Default: the current model." })),
+			model: Type.Optional(
+				Type.String({ description: "Only if the user asks for a specific model: provider/id[:thinking]. Default: the configured subagent model." }),
+			),
 			thinking: Type.Optional(
 				Type.Union(
-					["off", "minimal", "low", "medium", "high", "xhigh", "max"].map((l) => Type.Literal(l)),
-					{ description: "Thinking level. Default: the current one." },
+					THINKING_LEVELS.map((l) => Type.Literal(l)),
+					{ description: "Only if the user asks for it. Default: the configured level." },
 				),
 			),
 		}),
@@ -52,13 +55,12 @@ export function registerTools(pi: ExtensionAPI, deps: ToolDeps): void {
 				prompt: params.task,
 				cwd: params.cwd ? path.resolve(ctx.cwd, params.cwd) : base.cwd,
 			};
-			if (params.thinking) spec.thinkingLevel = params.thinking as ThinkingLevel;
 			if (params.model) {
-				const [provider, ...rest] = params.model.split("/");
-				const model = provider && rest.length ? ctx.modelRegistry.find(provider, rest.join("/")) : undefined;
-				if (!model) throw new Error(`Unknown model "${params.model}". Use provider/id.`);
-				spec.model = model;
+				const resolved = resolveModelSpec(params.model, (p, id) => ctx.modelRegistry.find(p, id));
+				spec.model = resolved.model;
+				if (resolved.thinkingLevel) spec.thinkingLevel = resolved.thinkingLevel;
 			}
+			if (params.thinking) spec.thinkingLevel = params.thinking as ThinkingLevel;
 			const task = tasks.start(spec);
 			const where = task.status === "queued" ? `queued (${tasks.maxConcurrent} already running)` : "started";
 			return text(
@@ -97,7 +99,7 @@ export function registerTools(pi: ExtensionAPI, deps: ToolDeps): void {
 		}),
 		async execute(_id, params) {
 			const before = tasks.get(params.id)?.status;
-			const task = await tasks.steer(params.id, params.message);
+			const task = await tasks.steer(params.id, params.message, "agent");
 			const how = before === "running" ? "sent to the running subagent" : before === "queued" ? "added to the queued task" : "task continues";
 			return text(`Task ${task.id}: ${how}.`, { id: task.id, status: task.status });
 		},

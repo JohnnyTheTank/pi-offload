@@ -18,6 +18,7 @@ export const SUBAGENT_PROMPT = `## You are a background subagent
 A dispatcher agent gave you this task; the user is not watching you directly.
 - Work autonomously to completion. Do not ask questions; make reasonable assumptions and state them.
 - Messages that arrive while you work come from the user or dispatcher: follow them, they override earlier instructions.
+- Other subagents may work in the same directory at the same time. Changes you did not make are probably theirs: leave them alone and do not revert them.
 - Finish with a concise report: what you did, files changed, results of checks, open issues.`;
 
 export function formatDuration(ms: number): string {

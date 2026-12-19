@@ -9,7 +9,18 @@ npm install
 cp .env.example .env    # GEMINI_API_KEY=… eintragen (die Datei ist git-ignoriert)
 ```
 
-Ein anderes Modell wählst du mit `PI_DISPATCH_MODEL=provider/id`, z. B. `anthropic/claude-sonnet-5-5`. Standard ist `google/gemini-flash-latest`. Andere Provider brauchen ihren eigenen Key in `.env` oder ein `pi /login`.
+Modelle wählst du im Format `provider/id[:thinking]`, entweder in `.env` oder direkt vor dem Befehl:
+
+| Variable | für | Standard |
+|---|---|---|
+| `PI_DISPATCH_MODEL` | Hauptagent (`demo:sdk`) | `google/gemini-flash-latest:low` |
+| `PI_DISPATCH_SUBAGENT_MODEL` | Subagents (`demo:sdk` und `demo:tui`) | wie Hauptagent |
+
+```bash
+PI_DISPATCH_MODEL=google/gemini-4-neon:high PI_DISPATCH_SUBAGENT_MODEL=anthropic/claude-sonnet-5-5:medium npm run demo:sdk
+```
+
+Jeder Provider braucht seinen Key in `.env` (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY` …) oder ein `pi /login`.
 
 ## 1. Eigener SDK-Host (`npm run demo:sdk`)
 
@@ -26,7 +37,15 @@ Ein anderes Modell wählst du mit `PI_DISPATCH_MODEL=provider/id`, z. B. `anthro
 
 ## 2. pi-TUI (`npm run demo:tui`)
 
-Startet die normale pi-Oberfläche im Playground mit `-e ../../src/index.ts`. Über dem Editor erscheint ein Widget mit den laufenden Tasks. `/tasks`, `/steer` und `/cancel` funktionieren auch, während der Agent arbeitet.
+Startet die normale pi-Oberfläche im Playground mit `-e ../../src/index.ts`. Das Modell des Hauptagenten setzt du dort mit der Shell-Variable `PI_DISPATCH_MODEL`. Die Variable aus `.env` greift hier nicht, weil die Shell sie vor dem Laden der Datei auswertet. Das Subagent-Modell kommt aus `PI_DISPATCH_SUBAGENT_MODEL` in `.env`.
+
+```bash
+PI_DISPATCH_MODEL=google/gemini-4-neon:high npm run demo:tui
+# oder als pi-Flags:
+npm run demo:tui -- --subagent-model anthropic/claude-sonnet-5-5:medium
+```
+
+Über dem Editor erscheint ein Widget mit den laufenden Tasks. `/tasks`, `/steer` und `/cancel` funktionieren auch, während der Agent arbeitet.
 
 ## Szenario zum Durchspielen
 

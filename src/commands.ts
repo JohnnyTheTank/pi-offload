@@ -20,10 +20,6 @@ export function registerCommands(pi: ExtensionAPI, tasks: TaskManager): void {
 		return hits.length ? hits : null;
 	};
 
-	/** Tell the main agent what the user did, without starting a turn. */
-	const note = (text: string) =>
-		pi.sendMessage({ customType: "dispatch-note", content: `[dispatch] ${text}`, display: false }, { deliverAs: "nextTurn" });
-
 	pi.registerCommand("tasks", {
 		description: "List background tasks, or show one: /tasks [id]",
 		getArgumentCompletions: idCompletions(false),
@@ -47,7 +43,6 @@ export function registerCommands(pi: ExtensionAPI, tasks: TaskManager): void {
 				const before = tasks.get(id)?.status;
 				const task = await tasks.steer(id, message);
 				ctx.ui.notify(`${task.id}: ${before === "running" ? "steered" : "continuing"}`, "info");
-				note(`The user steered task ${task.id} directly: ${message}`);
 			} catch (err) {
 				ctx.ui.notify((err as Error).message, "error");
 			}
