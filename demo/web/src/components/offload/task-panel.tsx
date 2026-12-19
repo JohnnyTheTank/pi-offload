@@ -3,7 +3,7 @@
  * and cancel. These call pi-offload's TaskManager directly through the server, without the
  * main agent in between.
  */
-import { ArrowLeftIcon, GitBranchIcon, Loader2Icon, SquareIcon, WrenchIcon } from "lucide-react";
+import { ArrowLeftIcon, GitBranchIcon, Loader2Icon, SquareIcon, StickyNoteIcon, WrenchIcon } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -210,6 +210,19 @@ function TranscriptItem({ entry }: { entry: TranscriptEntry }) {
 					</details>
 				</li>
 			);
+		case "note": {
+			// A scratchpad entry from another task, the main agent or the user: "#3 t1 "store" [api]: text".
+			const [, head = "", body = entry.text] = /^(#\d+ [^:]*?):\s?([\s\S]*)$/.exec(entry.text) ?? [];
+			return (
+				<li className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-2.5 py-2 text-xs">
+					<div className="text-muted-foreground mb-1 flex items-center gap-1.5 font-medium">
+						<StickyNoteIcon className="size-3 shrink-0" aria-hidden />
+						<span>scratchpad{head && ` ${head}`}</span>
+					</div>
+					<div className="whitespace-pre-wrap">{body}</div>
+				</li>
+			);
+		}
 		case "error":
 			return <li className="text-destructive text-xs">{entry.text}</li>;
 		default:
