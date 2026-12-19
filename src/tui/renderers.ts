@@ -85,7 +85,8 @@ export function toolRenderers(
 		| "task_cancel"
 		| "scratchpad_write"
 		| "scratchpad_read"
-		| "ask_question",
+		| "ask_question"
+		| "watch",
 ) {
 	const title = (theme: Theme, label: string, rest: string) =>
 		`${theme.fg("toolTitle", theme.bold(label))}${rest ? ` ${theme.fg("muted", rest)}` : ""}`;
@@ -102,6 +103,11 @@ export function toolRenderers(
 						.join(", ");
 					const iso = notes ? theme.fg("dim", ` (${notes})`) : "";
 					return new Text(title(theme, "delegate", `${agent}${oneLine(String(args.title ?? ""), 60)}`) + iso, 0, 0);
+				}
+				case "watch": {
+					const target = typeof args.command === "string" ? `$ ${args.command}` : String(args.file ?? "");
+					const pattern = typeof args.pattern === "string" && args.pattern ? ` /${args.pattern}/` : "";
+					return new Text(title(theme, "watch", `${oneLine(target, 60)}${pattern}`), 0, 0);
 				}
 				case "ask_question": {
 					const to = Array.isArray(args.to) && args.to.length ? `→ ${args.to.join(", ")} ` : "";

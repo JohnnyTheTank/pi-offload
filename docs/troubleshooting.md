@@ -52,7 +52,11 @@ A subagent waiting for another task's entry is not woken by it when it is idle. 
 
 The main agent is woken by a scratchpad entry only when a task addresses it (`to: ["main"]`) and `scratchpad` is `"push"`. The main agent is told to ask for that in watch tasks; if a task still keeps its findings for the final report, say it in your request ("tell me about every error as it appears") or steer the task: `/steer t1 report each finding to main right away`.
 
-A subagent that runs one long command (`tail -f`, `sleep 600`) cannot report or receive anything until the command ends. Ask for short checks in a loop instead.
+A subagent that runs one long command (`tail -f`, `sleep 600`) cannot report or receive anything until the command ends. Subagents are told to wait with the [`watch` tool](watching.md) instead; if one does not, steer it: `/steer t1 use the watch tool instead of sleep`.
+
+## A watch task uses many turns
+
+The task polls with `sleep` and `tail` instead of calling `watch`; every poll is a model call. Open its transcript in `/tasks` to see which tool it uses. A weak model on the `fast` tier is the usual cause: name a better one in `models.fast`, or say "use the watch tool" in your request.
 
 ## The main agent is slow to react
 

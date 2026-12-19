@@ -271,6 +271,17 @@ try {
 				"I want to know about errors right away, not when the watcher is done.",
 		);
 		await idle();
+		// Between the two errors the watcher waits. Does a message reach it there, and how fast?
+		setTimeout(
+			() => {
+				const watcher = offload.tasks.list().find((t) => /watch/i.test(t.title));
+				if (watcher?.status !== "running") return;
+				void offload.tasks
+					.steer(watcher.id, "Note from the user: lines with 'GET /stats' are normal, never report them.", "user")
+					.catch(() => {});
+			},
+			Math.max(0, serverStart + 52_000 - Date.now()),
+		);
 		// Report when the main agent's context first contains each error.
 		const mentions = (needle: string) =>
 			timeline.find(
@@ -279,6 +290,14 @@ try {
 		await allDone();
 		await sleep(3000);
 		await idle();
+		const steerAt = timeline.find((e) => e.what.startsWith("STEER by user"));
+		const ofWatcher = timeline.filter((e) => e.who === steerAt?.who && e.what.startsWith("tool "));
+		const reaction = steerAt && ofWatcher.find((e) => e.t > steerAt.t);
+		console.log("\n--- watcher");
+		console.log(`tools: ${ofWatcher.map((e) => e.what.split(" ")[1]).join(", ")}`);
+		console.log(
+			`a message to the waiting watcher: ${steerAt && reaction ? `next step after ${((reaction.t - steerAt.t) / 1000).toFixed(1)}s (${reaction.what.slice(0, 80)})` : "not measured"}`,
+		);
 		console.log("\n--- latencies (seconds after each ERROR line was written)");
 		const needles = ["sentenceCount", "payment"];
 		needles.forEach((needle, i) => {

@@ -76,6 +76,15 @@ export type {
 	WorkspaceProvider,
 	WorktreeInfo,
 } from "./core/types.ts";
+export {
+	describeWatch,
+	type FileCursor,
+	type WatchCommandOptions,
+	type WatchFileOptions,
+	type WatchOutcome,
+	watchCommand,
+	watchFile,
+} from "./core/watch.ts";
 export { createGitWorkspace, type GitWorkspaceOptions } from "./core/worktree.ts";
 export {
 	SCRATCHPAD_TOOLS,
@@ -83,6 +92,7 @@ export {
 	type ScratchpadPeer,
 	scratchpadExtension,
 } from "./extension/scratchpad.ts";
+export { WATCH_TOOL, type WatchExtensionOptions, watchExtension } from "./extension/watch.ts";
 export { createOffload, OFFLOAD_EVENTS, type Offload, type OffloadOptions } from "./offload.ts";
 
 /** One offload instance per pi session. */

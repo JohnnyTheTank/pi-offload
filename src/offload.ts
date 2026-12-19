@@ -55,6 +55,7 @@ import {
 } from "./extension/scratchpad.ts";
 import { type DelegateInput, registerTools } from "./extension/tools.ts";
 import { createSubagentUi, DialogQueue } from "./extension/ui-proxy.ts";
+import { WATCH_TOOL, watchExtension } from "./extension/watch.ts";
 import { TaskBrowser } from "./tui/browser.ts";
 import { NOTE_MESSAGE, RESULT_MESSAGE, type ResultDetails, registerMessageRenderers } from "./tui/renderers.ts";
 import { attachWidget } from "./tui/widget.ts";
@@ -124,6 +125,11 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 	let tasks!: TaskManager;
 
 	const cli = cliCapabilityFlags();
+	/** Per task: ends its running `watch`, so a message reaches it now and not when the wait is over. */
+	const wakers = new Map<string, Set<(reason: string) => void>>();
+	const wake = (id: string, reason: string) => {
+		for (const fn of [...(wakers.get(id) ?? [])]) fn(reason);
+	};
 	const sdkFactory = () =>
 		createSdkSessionFactory({
 			agentDir,
@@ -135,6 +141,19 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 			...options.subagent,
 			taskExtensions: (task) => [
 				...(options.subagent?.taskExtensions?.(task) ?? []),
+				{
+					name: "offload-watch",
+					factory: watchExtension({
+						onMessage: (wake) => {
+							const set = wakers.get(task.id) ?? new Set();
+							wakers.set(task.id, set.add(wake));
+							return () => {
+								set.delete(wake);
+								if (!set.size && wakers.get(task.id) === set) wakers.delete(task.id);
+							};
+						},
+					}),
+				},
 				...(loaded.config.scratchpad === "off"
 					? []
 					: [
@@ -222,11 +241,10 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 				model: ctx.model,
 				thinkingLevel: (options.thinkingLevel ?? ctx.thinkingLevel) as ThinkingLevel | undefined,
 				modelRuntime: options.modelRuntime ?? runtimeOf(ctx),
-				// The SDK's `tools` is a strict allowlist: keep the scratchpad reachable for restricted agents.
-				tools:
-					agent.tools && c.scratchpad !== "off"
-						? [...new Set([...agent.tools, ...SCRATCHPAD_TASK_TOOLS])]
-						: agent.tools,
+				// The SDK's `tools` is a strict allowlist: keep pi-offload's own tools reachable for restricted agents.
+				tools: agent.tools && [
+					...new Set([...agent.tools, ...(c.scratchpad !== "off" ? SCRATCHPAD_TASK_TOOLS : []), WATCH_TOOL]),
+				],
 				systemPrompt: agent.systemPrompt,
 				promptMode: agent.promptMode,
 				maxTurns: agent.maxTurns ?? c.maxTurns,
@@ -513,6 +531,7 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 		// now (idle) or after the current turn.
 		const onSteered = (task: Task, message: string, by: Actor) => {
 			emit(OFFLOAD_EVENTS.steered, { task: snapshot(task), message, by });
+			wake(task.id, by === "user" ? "a message from the user arrived" : "a message from the dispatcher arrived");
 			persist(task);
 			if (by !== "user") return;
 			safe(() =>
@@ -547,6 +566,13 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 				tasks.ask(entry.author.id, { seq: entry.seq, text: entry.text, to: entry.to ?? ["main"] });
 				const asker = tasks.get(entry.author.id);
 				if (asker) persist(asker);
+			}
+			// A task that waits in `watch` gets what is meant for it now. Notes between tasks for
+			// everyone can wait until its watch returns: each early return costs it a model call.
+			for (const id of deliveredTo) {
+				if (id !== "main" && (entry.to?.includes(id) || entry.author.kind !== "task")) {
+					wake(id, "a scratchpad entry for you arrived");
+				}
 			}
 			// An answer for a task that has finished in the meantime continues it.
 			for (const id of entry.to ?? []) {

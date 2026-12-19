@@ -15,6 +15,7 @@
 - **Shared scratchpad.** Subagents post interfaces, decisions and questions for each other. Running subagents receive new entries before their next step, so parallel tasks coordinate without the main agent. You and the main agent can read and write it too.
 - **Model routing.** The main agent picks a tier for every task (`fast`, `standard`, `strong`), and you say which model each tier means. Watching a terminal runs on a cheap model, hard debugging on a strong one.
 - **Questions without waiting.** A subagent that needs a decision asks and keeps working. The answer reaches it while it runs, or continues it if it has finished.
+- **Waiting that costs nothing.** A subagent waits for a log line, a finished build or a server with the `watch` tool: no model calls until something happens, and a message from you still reaches it at once.
 - **Reports while it runs.** A subagent that watches a log, a terminal or a build tells the main agent what it finds the moment it finds it, and keeps watching. You hear about an error when it happens, not when the task ends.
 - **Live task browser.** `/tasks` or <kbd>Alt</kbd>+<kbd>O</kbd> lists every task. Open one to follow its transcript as it happens.
 - **Agents.** Use the built-in `scout` (read-only) and `reviewer` agents, or write your own as markdown files with a model, a tool allowlist, a turn limit and a prompt.
@@ -228,7 +229,7 @@ See [docs/sdk.md](docs/sdk.md) for the options, events and shutdown. A complete 
 - **Not a sandbox.** Subagents can do everything your main agent can, including running commands. Worktrees separate git changes, not processes.
 - **Model runtime access.** To share credentials, pi-offload reads the model runtime from `ctx.modelRegistry`. This field is private in pi's types. If a pi release removes it, subagents fall back to the default runtime from your agent directory, and `/offload doctor` reports it. The integration tests fail if this path breaks.
 - **Memory.** Each subagent holds a full pi session in memory, MCP connections included. Finished sessions are released after `maxRetained` tasks and reopened from disk when you continue them.
-- **A running command blocks its subagent.** A message (a steer, a scratchpad entry) reaches a subagent between its tool calls. One that runs `tail -f` or a long build hears nothing until the command ends; cancelling still works. Subagents are told to keep commands short while they watch something. `timeoutMinutes` stops a run that hangs.
+- **A running command blocks its subagent.** A message (a steer, a scratchpad entry) reaches a subagent between its tool calls. One that runs `tail -f`, `sleep` or a long build hears nothing until the command ends; cancelling still works. For waiting, subagents have the [`watch` tool](docs/watching.md), which a message does end. `timeoutMinutes` stops a run that hangs.
 
 ## Documentation
 
@@ -236,6 +237,7 @@ See [docs/sdk.md](docs/sdk.md) for the options, events and shutdown. A complete 
 - [Agents](docs/agents.md): built-in agents, writing your own
 - [Worktrees](docs/worktrees.md): isolation, branches, cleanup
 - [Scratchpad](docs/scratchpad.md): how tasks share notes, delivery, limits
+- [Watching](docs/watching.md): waiting for a log line or a command without model calls
 - [SDK hosts](docs/sdk.md): `createOffload`, the `TaskManager` API, events
 - [Architecture](docs/architecture.md): how the pieces fit together
 - [Troubleshooting](docs/troubleshooting.md)

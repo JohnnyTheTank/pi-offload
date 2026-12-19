@@ -60,7 +60,7 @@ A complete example with a terminal UI is [demo/sdk-host.ts](../demo/sdk-host.ts)
 | Option               | Default     | Meaning                                                                                                                                                          |
 | -------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `extensions`         | config      | `"inherit"`: discover extensions like the pi CLI (settings, packages, extension directories, plus MCP, codemode and tool search). `"none"`: only built-in tools. |
-| `taskExtensions`     | —           | `(task) => InlineExtension[]`: extensions built for one task. pi-offload adds the scratchpad this way. Loaded also with `extensions: "none"`.                    |
+| `taskExtensions`     | —           | `(task) => InlineExtension[]`: extensions built for one task. pi-offload adds the scratchpad and `watch` this way. Loaded also with `extensions: "none"`.        |
 | `extensionFactories` | —           | Inline extensions every subagent gets, e.g. the ones your host gives its main session.                                                                           |
 | `mcp`                | config      | Connect MCP servers in subagents.                                                                                                                                |
 | `contextFiles`       | `true`      | Load `AGENTS.md` and `CLAUDE.md`.                                                                                                                                |

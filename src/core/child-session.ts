@@ -315,7 +315,7 @@ export function textOf(content: unknown): string {
 export function summarizeArgs(args: unknown): string {
 	if (!args || typeof args !== "object") return "";
 	const a = args as Record<string, unknown>;
-	for (const key of ["command", "path", "file_path", "pattern", "query", "url", "code"]) {
+	for (const key of ["command", "path", "file_path", "file", "pattern", "query", "url", "code"]) {
 		const value = a[key];
 		if (typeof value === "string") {
 			const line = value.replace(/\s+/g, " ").trim();

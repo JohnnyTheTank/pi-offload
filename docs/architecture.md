@@ -18,9 +18,11 @@ src/
     compat.ts          the one private pi field we read, CLI flags, -e extension paths
     format.ts          text for tools, commands, messages
     prompts.ts         delegation and subagent prompts
+    watch.ts           follow a file, repeat a command, until a line matches
   extension/           uses ExtensionAPI
     tools.ts           delegate, task_status, task_steer, task_cancel
     scratchpad.ts      scratchpad_write/_read, digest at run start, delivery while running
+    watch.ts           watch: wait for a file or command without model calls
     commands.ts        /tasks, /steer, /cancel, /scratchpad, /offload
     doctor.ts          /offload doctor and /offload config reports
     ui-proxy.ts        forwards dialogs of subagent extensions to the user

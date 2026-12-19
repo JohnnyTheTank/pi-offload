@@ -179,6 +179,7 @@ describe("subagent capabilities", () => {
 			"read",
 			"scratchpad_read",
 			"scratchpad_write",
+			"watch",
 		]);
 	});
 

@@ -122,6 +122,12 @@ describe("pi-offload extension", () => {
 						}),
 					]);
 				}
+				if (
+					firstUser.includes("TAILLOG") &&
+					(!results.length || textOf(results.at(-1)?.content).startsWith("Stopped watching"))
+				) {
+					return fauxAssistantMessage([fauxToolCall("watch", { file: "app.log", pattern: "ERROR", timeout: 60 })]);
+				}
 				if (firstUser.includes("WATCH") && results.length === 0) {
 					return fauxAssistantMessage([
 						fauxToolCall("scratchpad_write", { text: "ERROR seen in the log", to: ["main"] }),
@@ -394,6 +400,45 @@ describe("pi-offload extension", () => {
 		expect(results()).toHaveLength(1);
 	});
 
+	it("a task that waits in watch uses no model calls, hears messages at once and gets the line", async () => {
+		const task = () => offload.tasks.get("t1")!;
+		const outputs = () =>
+			offload.tasks
+				.transcript("t1")
+				.filter((e) => e.kind === "tool_result")
+				.map((e) => (e as { text: string }).text);
+		await call("delegate", { title: "Tail", task: "TAILLOG", tier: "fast" });
+		await vi.waitFor(() => expect(task().toolCalls).toBe(1), WAIT);
+		// Lines that do not match, and a note between tasks for everyone, do not end the wait.
+		fs.appendFileSync(path.join(task().cwd, "app.log"), "INFO fine\n");
+		const { entry } = offload.scratchpad.write(
+			{ kind: "task", id: "t7", title: "Other" },
+			{ text: "fyi: editing a.txt" },
+		);
+		offload.scratchpad.markSeen("main", entry.seq); // keep it out of the main agent's next turn
+		await new Promise((resolve) => setTimeout(resolve, 700));
+		expect(task()).toMatchObject({ status: "running", turns: 1, toolCalls: 1 });
+
+		// A steer ends the wait at once; the task reads it and watches again.
+		expect(await call("task_steer", { id: "t1", message: "also report WARN" })).toContain(
+			"sent to the running subagent",
+		);
+		await vi.waitFor(() => expect(task().toolCalls).toBe(2), WAIT);
+		expect(outputs()[0]).toMatch(/^Stopped watching app.log after \d+s: a message from the dispatcher arrived/);
+		// So does a scratchpad entry addressed to it.
+		offload.scratchpad.write({ kind: "user" }, { text: "the server restarts at noon", to: ["t1"] });
+		await vi.waitFor(() => expect(task().toolCalls).toBe(3), WAIT);
+		expect(outputs()[1]).toContain("a scratchpad entry for you arrived");
+		await new Promise((resolve) => setTimeout(resolve, 400));
+		expect(task().turns).toBe(3);
+
+		fs.appendFileSync(path.join(task().cwd, "app.log"), "ERROR disk full\n");
+		await done("t1");
+		expect(outputs()[2]).toContain("1 new matching line in app.log");
+		expect(outputs()[2]).toContain("ERROR disk full");
+		expect(task().turns).toBe(4);
+	});
+
 	it("delegates with an agent definition and restricts its tools", async () => {
 		expect(await call("delegate", { title: "Docs", task: "write the docs", agent: "docs" })).toMatch(
 			/^TOOL Task t1 started with agent docs/,
@@ -404,6 +449,7 @@ describe("pi-offload extension", () => {
 			"read",
 			"scratchpad_read",
 			"scratchpad_write",
+			"watch",
 			"write",
 		]);
 		expect(await call("delegate", { title: "x", task: "y", agent: "nope" })).toContain('Unknown agent "nope"');
