@@ -16,6 +16,7 @@ export interface ScratchpadWrite {
 	text: string;
 	topic?: string;
 	to?: string[];
+	question?: boolean;
 }
 
 export interface ScratchpadFilter {
@@ -70,6 +71,7 @@ export class Scratchpad extends EventEmitter<ScratchpadEvents> {
 		const topic = input.topic?.replace(/\s+/g, " ").trim().slice(0, SCRATCHPAD_TOPIC_MAX) || undefined;
 		const to = normalizeTargets(input.to);
 		const entry: ScratchpadEntry = { seq: this.last + 1, at: Date.now(), author, text, topic, to };
+		if (input.question) entry.question = true;
 		this.entries.push(entry);
 		// The writer's cursor stays: older entries it has not seen stay unread (own ones never are).
 		const self = readerOf(author);

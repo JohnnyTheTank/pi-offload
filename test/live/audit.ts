@@ -3,8 +3,11 @@
  * and when, and the tokens and cost of the main agent and each task. Needs keys in `.env`.
  *   case1: the user keeps sending new requirements while a task runs
  *   case2: a subagent watches a log while another works; how fast does the main agent hear of errors?
- * Run: npm run test:live:audit -- case1|case2
- * Models: PI_OFFLOAD_MODEL (main agent) and PI_OFFLOAD_SUBAGENT_MODEL.
+ *   case3: three tasks of different weight, one of which must ask the user: which model does each
+ *          get, and does the question travel to the user and the answer back while everything runs?
+ * Run: npm run test:live:audit -- case1|case2|case3
+ * Models: PI_OFFLOAD_MODEL (main agent), PI_OFFLOAD_SUBAGENT_MODEL, and for case3
+ * PI_OFFLOAD_FAST_MODEL and PI_OFFLOAD_STRONG_MODEL.
  */
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
@@ -62,6 +65,15 @@ const offload: Offload = createOffload({
 	model: sub.model,
 	thinkingLevel: sub.thinkingLevel,
 	configFiles: false,
+	config:
+		which === "case3"
+			? {
+					models: {
+						fast: process.env.PI_OFFLOAD_FAST_MODEL ?? "anthropic/claude-haiku-5-5:low",
+						strong: process.env.PI_OFFLOAD_STRONG_MODEL ?? "anthropic/claude-opus-5-5:high",
+					},
+				}
+			: undefined,
 });
 const loader = new DefaultResourceLoader({
 	cwd,
@@ -183,6 +195,56 @@ try {
 		console.log("WORDS_PER_MINUTE exported:", /export const WORDS_PER_MINUTE\s*=\s*250/.test(src));
 		console.log("rounds up:", /Math\.ceil/.test(src));
 		console.log("test uses new name:", test.includes("estimateReadingTime"));
+	} else if (which === "case3") {
+		fs.mkdirSync(path.join(cwd, "logs"));
+		const logFile = path.join(cwd, "logs", "server.log");
+		const script = `
+			const fs = require("fs"); const f = ${JSON.stringify(logFile)}; let n = 0;
+			const w = (l) => fs.appendFileSync(f, new Date().toISOString() + " " + l + "\\n");
+			w("INFO server started on :3000");
+			setInterval(() => { n++; w(n === 20 ? "ERROR disk quota exceeded on /var/data" : "INFO GET /stats 200 " + (10 + n) + "ms"); }, 2000);`;
+		child = spawn(process.execPath, ["-e", script], { stdio: "ignore" });
+		void say(
+			"Three things, all in the background at the same time: " +
+				"(1) Watch logs/server.log for the next 60 seconds and tell me about every new ERROR line as it appears. " +
+				"(2) `npm test` fails in this project. Find the root cause of every failing test and fix the code, not the tests; this is tricky, be thorough. " +
+				"(3) Add a function formatAverage(text) to src/textstats.js that returns the average word length as a string with one decimal. " +
+				"Whether the decimal separator is a comma or a dot is my decision: the subagent must ask me and must not guess, but it should prepare everything else meanwhile.",
+		);
+		// Answer the question once the task has asked it and the main agent has passed it on.
+		const questionAt = await until(
+			() => timeline.find((e) => e.who === "pad" && /comma|separator/i.test(e.what)),
+			"a task to ask its question",
+		);
+		const asked = await until(
+			() =>
+				timeline.find(
+					(e) => e.t > questionAt.t && e.who === "main" && e.what.startsWith("SAYS") && /comma|separator/i.test(e.what),
+				),
+			"the main agent to pass the question on",
+		);
+		await idle();
+		await say("Use a comma as the decimal separator.");
+		await allDone();
+		await sleep(3000);
+		await idle();
+		const src = fs.readFileSync(path.join(cwd, "src/textstats.js"), "utf8");
+		const answered = timeline.find((e) => e.what.startsWith("STEER") && /comma/i.test(e.what));
+		console.log("\n--- routing");
+		for (const t of offload.tasks.list()) console.log(`${t.id} "${t.title}" → ${t.modelLabel}`);
+		const usedTool = timeline.some((e) => e.what.startsWith("tool ask_question"));
+		console.log("question asked with ask_question:", usedTool);
+		console.log("\n--- question");
+		console.log(
+			`asked by the task at ${(questionAt.t / 1000).toFixed(1)}s · passed to the user at ${(asked.t / 1000).toFixed(1)}s · answer reached the task at ${answered ? (answered.t / 1000).toFixed(1) : "never"}s`,
+		);
+		console.log("formatAverage exists:", src.includes("formatAverage"), "| uses a comma:", /["'],["']/.test(src));
+		try {
+			execFileSync("npm", ["test"], { cwd, stdio: "pipe" });
+			console.log("npm test: passes");
+		} catch (err) {
+			console.log("npm test: FAILS", String((err as { stdout?: Buffer }).stdout ?? "").slice(-400));
+		}
 	} else {
 		// A "terminal": a dev server writing to a log. Errors at +35 s and +75 s.
 		fs.mkdirSync(path.join(cwd, "logs"));

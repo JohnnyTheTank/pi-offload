@@ -17,6 +17,8 @@ export interface DoctorInput {
 	sharedRuntime: boolean;
 	/** Resolved default subagent model, or the error resolving it. */
 	model: { label?: string; error?: string };
+	/** One line per model tier, e.g. "fast: google/gemini-flash:low". */
+	tiers?: string[];
 	extensionPaths: string[];
 	sessionDir?: string;
 	scratchpad?: { mode: "push" | "pull" | "off"; entries: number };
@@ -33,6 +35,8 @@ export async function doctorReport(input: DoctorInput): Promise<string> {
 	lines.push("Model");
 	if (input.model.error) lines.push(warn(`default subagent model: ${input.model.error}`));
 	else lines.push(ok(`default subagent model: ${input.model.label ?? "same as the main agent"}`));
+	for (const tier of input.tiers ?? [])
+		lines.push(tier.includes("not available") ? warn(`tier ${tier}`) : info(`tier ${tier}`));
 	lines.push(
 		input.sharedRuntime
 			? ok("subagents share the main session's credentials and providers")

@@ -58,6 +58,7 @@ export function taskLine(task: Readonly<Task>, now = Date.now()): string {
 		`${task.status} ${elapsed(task, now)}`,
 	];
 	if (task.activity) parts.push(oneLine(task.activity, 60));
+	if (task.question) parts.push(`asks: ${oneLine(task.question.text, 60)}`);
 	return parts.join(" · ");
 }
 
@@ -77,6 +78,7 @@ export function taskDetail(task: Readonly<Task>, resultMax = 4000): string {
 		lines.push(`worktree: branch ${task.worktree.branch}${task.worktree.removed ? "" : ` at ${task.worktree.path}`}`);
 	if (task.activity) lines.push(`now: ${oneLine(task.activity, 120)}`);
 	if (task.steers.length) lines.push(`messages: ${task.steers.map((s) => oneLine(s, 60)).join(" | ")}`);
+	if (task.question) lines.push(`open question (to ${task.question.to.join(", ")}): ${task.question.text}`);
 	if (task.error) lines.push(`error: ${task.error}`);
 	if (task.resultText) lines.push("", "result:", truncate(task.resultText, resultMax));
 	if (task.resultFile) lines.push(`full result: ${task.resultFile}`);
@@ -112,6 +114,13 @@ export function resultMessage(task: Readonly<Task>, resultMax: number): string {
 	if (task.resultText) body.push("", truncate(task.resultText, resultMax));
 	else if (task.status === "done") body.push("(The subagent gave no final text.)");
 	if (task.resultFile) body.push("", `Full result: ${task.resultFile}`);
+	if (task.question) {
+		body.push(
+			"",
+			`Open question from this task (#${task.question.seq}, to ${task.question.to.join(", ")}): ${task.question.text}`,
+			`An answer sent with task_steer continues the task.`,
+		);
+	}
 	return body.join("\n");
 }
 
@@ -125,7 +134,7 @@ export function noteAuthor(author: ScratchpadAuthor): string {
 export function formatNote(entry: ScratchpadEntry): string {
 	const to = entry.to?.length ? ` → ${entry.to.join(", ")}` : "";
 	const topic = entry.topic ? ` [${entry.topic}]` : "";
-	return `#${entry.seq} ${noteAuthor(entry.author)}${to}${topic}: ${entry.text}`;
+	return `#${entry.seq} ${noteAuthor(entry.author)}${to}${topic}${entry.question ? " (question)" : ""}: ${entry.text}`;
 }
 
 /**

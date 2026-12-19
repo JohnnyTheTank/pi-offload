@@ -67,6 +67,15 @@ describe("config", () => {
 		expect(messages).toMatch(/invalid JSON/);
 	});
 
+	it("takes a model per tier and drops a models object with unknown tiers", () => {
+		const good = validateConfig({ models: { fast: "google/gemini-flash-latest:low", strong: "a/b:high" } }, "x");
+		expect(good.diagnostics).toEqual([]);
+		expect(good.config.models).toEqual({ fast: "google/gemini-flash-latest:low", strong: "a/b:high" });
+		const bad = validateConfig({ models: { turbo: "a/b" }, maxTurns: 5 }, "x");
+		expect(bad.diagnostics.map((d) => d.message).join()).toContain('"models"');
+		expect(bad.config).toEqual({ maxTurns: 5 });
+	});
+
 	it("rejects non-objects", () => {
 		expect(validateConfig([1], "x").diagnostics[0]?.message).toMatch(/JSON object/);
 	});

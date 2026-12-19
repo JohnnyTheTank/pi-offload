@@ -2,7 +2,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { formatTaskList, oneLine, taskDetail } from "../core/format.ts";
-import { THINKING_LEVELS } from "../core/model-spec.ts";
+import { MODEL_TIERS, type ModelTier, THINKING_LEVELS } from "../core/model-spec.ts";
 import type { TaskManager } from "../core/task-manager.ts";
 import type { Isolation, TaskSpec, ThinkingLevel, TranscriptEntry } from "../core/types.ts";
 import { toolRenderers } from "../tui/renderers.ts";
@@ -12,6 +12,7 @@ export interface DelegateInput {
 	task: string;
 	agent?: string;
 	cwd?: string;
+	tier?: ModelTier;
 	model?: string;
 	thinking?: ThinkingLevel;
 	isolation?: Isolation;
@@ -61,6 +62,7 @@ export function registerTools(pi: ExtensionAPI, deps: ToolDeps): void {
 		promptSnippet: "Hand off multi-step work to a background subagent and stay responsive",
 		promptGuidelines: [
 			"Use `delegate` for anything that needs more than one or two quick tool calls; reply briefly to the user afterwards and end your turn.",
+			"Choose `tier` for every task by what it needs, not by habit: `fast` for watching, polling, lookups and mechanical edits; `strong` for work where a wrong answer is expensive; `standard` for the rest. A task that is too hard for its tier costs more than it saves: when a result is weak or a task fails on `fast`, start it again one tier up.",
 			'Use `isolation: "worktree"` when several tasks edit code in parallel or the change is experimental; the result names the branch to review and merge.',
 		],
 		parameters: Type.Object({
@@ -80,10 +82,20 @@ export function registerTools(pi: ExtensionAPI, deps: ToolDeps): void {
 					description: 'Run in a separate git worktree on its own branch ("worktree"). Default: none.',
 				}),
 			),
+			tier: Type.Optional(
+				Type.Union(
+					MODEL_TIERS.map((t) => Type.Literal(t)),
+					{
+						description:
+							"How much model the task needs. fast: watching a log or process, simple lookups, mechanical edits. " +
+							"standard (default): normal coding and research. strong: hard debugging, design decisions, reviews of risky changes. " +
+							"When in doubt: standard.",
+					},
+				),
+			),
 			model: Type.Optional(
 				Type.String({
-					description:
-						"Only if the user asks for a specific model: provider/id[:thinking]. Default: the configured subagent model.",
+					description: "Only if the user asks for a specific model: provider/id[:thinking]. Otherwise use `tier`.",
 				}),
 			),
 			thinking: Type.Optional(
@@ -99,9 +111,10 @@ export function registerTools(pi: ExtensionAPI, deps: ToolDeps): void {
 			const task = tasks.start(spec);
 			const where = task.status === "queued" ? `queued (${tasks.maxConcurrent} already running)` : "started";
 			const agent = task.agent && task.agent !== "general" ? ` with agent ${task.agent}` : "";
+			const model = task.modelLabel ? ` on ${task.modelLabel}` : "";
 			return reply(
-				`Task ${task.id} ${where}${agent}. Its result will arrive as a message. Tell the user briefly and end your turn; do not wait.`,
-				{ id: task.id, status: task.status, agent: task.agent, model: task.modelLabel },
+				`Task ${task.id} ${where}${agent}${model}. Its result will arrive as a message. Tell the user briefly and end your turn; do not wait.`,
+				{ id: task.id, status: task.status, agent: task.agent, model: task.modelLabel, tier: params.tier },
 			);
 		},
 	});

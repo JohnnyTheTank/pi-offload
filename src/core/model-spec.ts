@@ -41,3 +41,23 @@ export function resolveModelSpec(
 	if (!model) throw new Error(`Unknown model "${parsed.provider}/${parsed.id}".`);
 	return { model, thinkingLevel: parsed.thinkingLevel };
 }
+
+/** How much model a task needs. The dispatcher picks one per task; config maps each to a model. */
+export const MODEL_TIERS = ["fast", "standard", "strong"] as const;
+export type ModelTier = (typeof MODEL_TIERS)[number];
+
+export function isModelTier(value: unknown): value is ModelTier {
+	return typeof value === "string" && (MODEL_TIERS as readonly string[]).includes(value);
+}
+
+/**
+ * Thinking level of a tier that has no model of its own: the default model thinks less for
+ * `fast` (at most "low") and more for `strong` (at least "high").
+ */
+export function tierThinking(tier: ModelTier, base: ThinkingLevel | undefined): ThinkingLevel | undefined {
+	if (tier === "standard") return base;
+	const rank = (level: ThinkingLevel) => THINKING_LEVELS.indexOf(level);
+	const current = base ?? "medium";
+	if (tier === "fast") return rank(current) > rank("low") ? "low" : current;
+	return rank(current) < rank("high") ? "high" : current;
+}

@@ -11,6 +11,7 @@ import type {
 	SubagentEvent,
 	SubagentHandle,
 	Task,
+	TaskQuestion,
 	TaskSpec,
 	TaskStatus,
 	TranscriptEntry,
@@ -208,6 +209,14 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 		if (entry) this.record(entry, { ...item, at: Date.now() });
 	}
 
+	/** Note the question a task asked. Any later message to the task counts as the answer. */
+	ask(id: string, question: TaskQuestion): void {
+		const entry = this.entries.get(normalizeId(id));
+		if (!entry) return;
+		entry.task.question = question;
+		this.emit("update", entry.task);
+	}
+
 	/** Whether a finished task can still be continued. */
 	canContinue(id: string): boolean {
 		const entry = this.entries.get(normalizeId(id));
@@ -271,6 +280,8 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 			task.activity = "continuing…";
 			this.pump();
 		}
+		// A message to a task that asked something is its answer.
+		task.question = undefined;
 		this.emit("update", task);
 		this.emit("steered", task, text, by);
 		return task;

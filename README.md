@@ -13,6 +13,8 @@
 - **Steer while it works.** Send a running subagent a new instruction, continue a finished one with its full context, or cancel it. Do this through the main agent, with slash commands, or from the task browser.
 - **Subagents have your whole setup.** Each subagent is an in-process pi SDK session (`createAgentSession`) with the same extensions, MCP servers, skills, context files and credentials as the main agent. pi-offload itself is the only extension it leaves out, so subagents cannot delegate further.
 - **Shared scratchpad.** Subagents post interfaces, decisions and questions for each other. Running subagents receive new entries before their next step, so parallel tasks coordinate without the main agent. You and the main agent can read and write it too.
+- **Model routing.** The main agent picks a tier for every task (`fast`, `standard`, `strong`), and you say which model each tier means. Watching a terminal runs on a cheap model, hard debugging on a strong one.
+- **Questions without waiting.** A subagent that needs a decision asks and keeps working. The answer reaches it while it runs, or continues it if it has finished.
 - **Reports while it runs.** A subagent that watches a log, a terminal or a build tells the main agent what it finds the moment it finds it, and keeps watching. You hear about an error when it happens, not when the task ends.
 - **Live task browser.** `/tasks` or <kbd>Alt</kbd>+<kbd>O</kbd> lists every task. Open one to follow its transcript as it happens.
 - **Agents.** Use the built-in `scout` (read-only) and `reviewer` agents, or write your own as markdown files with a model, a tool allowlist, a turn limit and a prompt.
@@ -140,15 +142,40 @@ Subagents can use a different model and provider than the main agent, for exampl
 
 1. `model` in the `delegate` call (the main agent sets this only if you ask for a specific model)
 2. the agent definition's `model`
-3. `createOffload({ model })` in an SDK host
-4. the pi flag `--subagent-model`
-5. the environment variable `PI_OFFLOAD_SUBAGENT_MODEL`
-6. `subagentModel` in `offload.json`
-7. the main agent's current model and thinking level
+3. the model of the task's tier, if `models` names one (see below)
+4. `createOffload({ model })` in an SDK host
+5. the pi flag `--subagent-model`
+6. the environment variable `PI_OFFLOAD_SUBAGENT_MODEL`
+7. `subagentModel` in `offload.json`
+8. the main agent's current model and thinking level
 
 ```bash
 pi --model google/gemini-4-neon:high --subagent-model anthropic/claude-sonnet-5-5:medium
 ```
+
+### Model routing
+
+Not every task needs the same model. The main agent gives each task a tier, and you decide which model a tier means:
+
+| Tier       | The main agent uses it for                                 |
+| ---------- | ---------------------------------------------------------- |
+| `fast`     | watching a log or a process, lookups, mechanical edits     |
+| `standard` | normal coding and research (the default)                   |
+| `strong`   | hard debugging, design decisions, reviews of risky changes |
+
+```json
+{
+	"models": {
+		"fast": "anthropic/claude-haiku-5-5:low",
+		"standard": "anthropic/claude-sonnet-5-5:medium",
+		"strong": "anthropic/claude-opus-5-5:high"
+	}
+}
+```
+
+A tier you leave out uses the default subagent model, with thinking at most `low` for `fast` and at least `high` for `strong`. So routing works without any configuration, and naming models makes it stronger. The main agent is told to keep work that needs judgement off the `fast` tier and to start a task again one tier up when a result is weak. An agent file can set `tier:` for its tasks. `/offload doctor` shows what each tier runs on, and the reply to `delegate` names the model that was used.
+
+For the main agent itself, pick a fast model or a low thinking level: every reaction of the main agent is one model call, and it only dispatches.
 
 ## Worktree isolation
 

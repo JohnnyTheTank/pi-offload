@@ -13,6 +13,8 @@ All notable changes to pi-offload are documented here. The format follows [Keep 
 - A web demo in `demo/web` built with assistant-ui: chat with the main agent, cards for delegated tasks and their results, and a task panel with live transcripts, steering, continuing and cancelling. `npm run demo:web:mock` runs it with scripted models and no API key. See [demo/README.md](demo/README.md).
 - The web demo has a Scratchpad tab with all entries and a form to post a note to all tasks, and shows received entries in a task's transcript.
 
+- Model routing. The main agent gives each task a tier (`fast`, `standard`, `strong`) with the new `tier` parameter of `delegate`, and the config key `models` maps tiers to models. A tier without a model uses the default model with less or more thinking. Agent files can set `tier:`. `/offload doctor` lists what each tier runs on.
+- Questions that block nobody. A subagent asks the user (through the main agent) or another task with `ask_question` and keeps working. The answer reaches it while it runs, or continues it after it has finished. Open questions show in the task list and in the task's result.
 - Reports to the main agent. A subagent that writes a scratchpad entry with `to: ["main"]` wakes the main agent while the task keeps running. A task that watches a log, a terminal or a build can tell you what it sees as it happens.
 
 ### Changed

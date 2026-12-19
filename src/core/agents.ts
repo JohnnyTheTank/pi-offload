@@ -17,7 +17,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { parseFrontmatter } from "@earendil-works/pi-coding-agent";
-import { isThinkingLevel } from "./model-spec.ts";
+import { isModelTier, isThinkingLevel, MODEL_TIERS, type ModelTier } from "./model-spec.ts";
 import type { Isolation, ThinkingLevel } from "./types.ts";
 
 export interface AgentDefinition {
@@ -26,6 +26,8 @@ export interface AgentDefinition {
 	/** "provider/id[:thinking]". Undefined: the configured subagent model. */
 	model?: string;
 	thinking?: ThinkingLevel;
+	/** Model tier for this agent's tasks when the delegate call names none. A `model` here wins over any tier. */
+	tier?: ModelTier;
 	/** Tool allowlist. Undefined: the same tools as the main agent. */
 	tools?: string[];
 	maxTurns?: number;
@@ -114,6 +116,8 @@ export function parseAgentFile(
 	const thinking = frontmatter.thinking;
 	if (thinking !== undefined && !isThinkingLevel(thinking))
 		problems.push(`unknown thinking level "${String(thinking)}"`);
+	const tier = frontmatter.tier;
+	if (tier !== undefined && !isModelTier(tier)) problems.push(`tier must be one of ${MODEL_TIERS.join(", ")}`);
 	const maxTurns = frontmatter.max_turns ?? frontmatter.maxTurns;
 	if (maxTurns !== undefined && (typeof maxTurns !== "number" || !Number.isInteger(maxTurns) || maxTurns < 0)) {
 		problems.push("max_turns must be a non-negative integer");
@@ -132,6 +136,7 @@ export function parseAgentFile(
 			description: typeof frontmatter.description === "string" ? frontmatter.description.trim() : "",
 			model: typeof model === "string" && model !== "inherit" ? model : undefined,
 			thinking: thinking as ThinkingLevel | undefined,
+			tier: tier as ModelTier | undefined,
 			tools: toList(frontmatter.tools),
 			maxTurns: maxTurns as number | undefined,
 			isolation: isolation as Isolation | undefined,

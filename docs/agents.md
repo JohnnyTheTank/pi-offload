@@ -48,6 +48,7 @@ More examples are in [examples/agents](../examples/agents).
 | `description`                | empty                       | What the agent is for. The main agent reads this to decide when to use it, so make it specific.                                                                 |
 | `model`                      | the default subagent model  | `provider/id[:thinking]`, or `inherit` for the default.                                                                                                         |
 | `thinking`                   | from `model` or the default | `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`.                                                                                                    |
+| `tier`                       | `standard`                  | `fast`, `standard` or `strong`: the [model tier](../README.md#model-routing) for this agent's tasks when the `delegate` call names none.                        |
 | `tools`                      | all tools of the main agent | A strict allowlist, as a comma-separated string or a YAML list. It applies to extension and MCP tools too: name those exactly, e.g. `mcp__github__search_code`. |
 | `max_turns` (`maxTurns`)     | `maxTurns` from the config  | Turn limit for this agent. `0` means no limit.                                                                                                                  |
 | `isolation`                  | `none`                      | `worktree` runs every task of this agent in its own git worktree.                                                                                               |
@@ -59,7 +60,7 @@ The field names match pi's subagent example and other pi subagent extensions, so
 
 For one task, the most specific setting wins:
 
-- **Model:** the `delegate` call's `model`, then the agent's `model`, then the [configured default](../README.md#models).
+- **Model:** the `delegate` call's `model`, then the agent's `model`, then the model of the tier (the call's `tier`, else the agent's `tier`, else `standard`), then the [configured default](../README.md#models).
 - **Thinking level:** the same order as the model. Within one step, a separate `thinking` value wins over a level written into that step's model (`…:high`). If no step sets a level, the main agent's level applies.
 - **Isolation:** the `delegate` call's `isolation`, then the agent's `isolation`.
 

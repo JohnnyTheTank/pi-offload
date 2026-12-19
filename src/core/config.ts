@@ -14,6 +14,20 @@ export const ConfigSchema = Type.Object({
 	subagentModel: Type.Optional(
 		Type.String({ description: 'Default subagent model, "provider/id[:thinking]". Default: the main model.' }),
 	),
+	models: Type.Optional(
+		Type.Object(
+			{
+				fast: Type.Optional(Type.String({ description: "Watching, simple lookups, mechanical edits." })),
+				standard: Type.Optional(Type.String({ description: "Normal work. Default: subagentModel." })),
+				strong: Type.Optional(Type.String({ description: "Hard debugging, design, reviews of risky changes." })),
+			},
+			{
+				additionalProperties: false,
+				description:
+					'Model per tier, "provider/id[:thinking]". The main agent picks a tier for each task. A tier without a model uses the default model with less (fast) or more (strong) thinking.',
+			},
+		),
+	),
 	defaultAgent: Type.Optional(Type.String({ description: 'Agent used when delegate names none. Default "general".' })),
 	maxConcurrent: Type.Optional(Type.Integer({ minimum: 1, maximum: 64, description: "Subagents running at once." })),
 	maxRetained: Type.Optional(Type.Integer({ minimum: 0, description: "Finished sessions kept loaded." })),
@@ -47,6 +61,7 @@ export type OffloadConfig = Required<Omit<OffloadConfigFile, "$schema" | "subage
 };
 
 export const DEFAULT_CONFIG: OffloadConfig = {
+	models: {},
 	defaultAgent: "general",
 	maxConcurrent: 4,
 	maxRetained: 8,

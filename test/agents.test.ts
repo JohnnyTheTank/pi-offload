@@ -42,6 +42,13 @@ describe("agent definitions", () => {
 		expect(agent).toMatchObject({ name: "helper", tools: ["read", "grep"], model: undefined });
 	});
 
+	it("reads a model tier and rejects unknown ones", () => {
+		expect(parseAgentFile("---\ntier: fast\n---\nBody", "/x/watch.md", "user").agent).toMatchObject({ tier: "fast" });
+		expect(parseAgentFile("---\ntier: huge\n---\nBody", "/x/bad.md", "user").diagnostic?.message).toContain(
+			"tier must be one of fast, standard, strong",
+		);
+	});
+
 	it("reports invalid fields instead of throwing", () => {
 		const { agent, diagnostic } = parseAgentFile(
 			"---\nmodel: sonnet\nthinking: huge\nmax_turns: -1\nisolation: docker\nprompt_mode: merge\n---\n",

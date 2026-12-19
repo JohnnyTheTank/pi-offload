@@ -20,6 +20,22 @@ An entry has a number, a time, an author, the text (at most 2000 characters), an
 
 The author is a task (`t1 "Build the API"`), `main` (the main agent) or `user` (you). `to` only narrows who gets the entry and who sees it as unread. Everyone can still read every entry with `scratchpad_read`.
 
+## Questions
+
+A subagent that needs a decision from someone else asks with `ask_question({ question, to? })` and keeps working. Nothing waits: not the subagent, not the main agent, not you.
+
+```
+ t1 ──ask_question──► main agent (woken) ──asks you──► you answer ──task_steer──► t1
+      keeps working                      stays free                              running: gets it before its next step
+                                                                                 finished: is continued with it
+```
+
+- Without `to`, the question goes to the main agent. It answers from the conversation if it can; otherwise it asks you and passes your answer on with `task_steer`. You can also answer directly with `/steer t1 <answer>` or <kbd>s</kbd> in the task browser.
+- With `to: ["t2"]` the question goes to another task, which answers on the scratchpad with `to: ["t1"]`.
+- The task shows its open question in `/tasks` and `task_status` (`asks: …`). Any message to the task counts as the answer.
+- If the task finishes first, its result names the open question. The answer then continues the task with its full context. An answer that arrives on the scratchpad continues it by itself, once per question.
+- Subagents are told to ask only for decisions that are someone else's to make, and to state an assumption for everything else.
+
 ## Reports to the main agent
 
 An entry a subagent writes with `to: ["main"]` wakes the main agent: it gets the entry as a visible message and takes a turn, while the task keeps running. The main agent can then tell you, steer a task or start another one. Without this, the main agent would hear from a task only when it finishes.
@@ -36,7 +52,7 @@ This is what makes watch tasks work: "watch logs/server.log and report every err
 
 ## Tools
 
-Subagents and the main agent get the same two tools:
+Subagents and the main agent get the same two tools (subagents also get `ask_question`, see [Questions](#questions)):
 
 | Tool                                          | What it does                                                                                               |
 | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |

@@ -20,10 +20,10 @@ import { type AgentCatalog, type AgentDefinition, discoverAgents, findAgent, for
 import { createSdkSessionFactory, type SubagentOptions } from "./core/child-session.ts";
 import { cliCapabilityFlags, runtimeOf, temporaryExtensionPaths } from "./core/compat.ts";
 import { DEFAULT_CONFIG, type LoadedConfig, loadConfig, type OffloadConfig } from "./core/config.ts";
-import { formatNote, notesDigest, resultMessage } from "./core/format.ts";
-import { parseModelSpec, resolveModelSpec } from "./core/model-spec.ts";
+import { formatNote, noteAuthor, notesDigest, resultMessage } from "./core/format.ts";
+import { MODEL_TIERS, parseModelSpec, resolveModelSpec, tierThinking } from "./core/model-spec.ts";
 import { DELEGATION_PROMPT } from "./core/prompts.ts";
-import { Scratchpad } from "./core/scratchpad.ts";
+import { readerOf, Scratchpad } from "./core/scratchpad.ts";
 import {
 	cleanupOldSessions,
 	loadTranscript,
@@ -47,7 +47,12 @@ import type {
 import { createGitWorkspace } from "./core/worktree.ts";
 import { registerCommands } from "./extension/commands.ts";
 import { configReport, doctorReport } from "./extension/doctor.ts";
-import { SCRATCHPAD_MESSAGE, SCRATCHPAD_TOOLS, scratchpadExtension } from "./extension/scratchpad.ts";
+import {
+	SCRATCHPAD_MESSAGE,
+	SCRATCHPAD_TASK_TOOLS,
+	SCRATCHPAD_TOOLS,
+	scratchpadExtension,
+} from "./extension/scratchpad.ts";
 import { type DelegateInput, registerTools } from "./extension/tools.ts";
 import { createSubagentUi, DialogQueue } from "./extension/ui-proxy.ts";
 import { TaskBrowser } from "./tui/browser.ts";
@@ -219,7 +224,9 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 				modelRuntime: options.modelRuntime ?? runtimeOf(ctx),
 				// The SDK's `tools` is a strict allowlist: keep the scratchpad reachable for restricted agents.
 				tools:
-					agent.tools && c.scratchpad !== "off" ? [...new Set([...agent.tools, ...SCRATCHPAD_TOOLS])] : agent.tools,
+					agent.tools && c.scratchpad !== "off"
+						? [...new Set([...agent.tools, ...SCRATCHPAD_TASK_TOOLS])]
+						: agent.tools,
 				systemPrompt: agent.systemPrompt,
 				promptMode: agent.promptMode,
 				maxTurns: agent.maxTurns ?? c.maxTurns,
@@ -230,8 +237,12 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 				extensionPaths: config().extensions === "inherit" ? extensionPaths() : [],
 				sessionDir,
 			};
-			// Lowest to highest precedence.
+			// Lowest to highest precedence: the default, the tier, what the agent file pins, the call.
 			applyModel(spec, configuredModel(), ctx);
+			const tier = input.tier ?? agent.tier ?? "standard";
+			const tierModel = c.models[tier];
+			if (tierModel) applyModel(spec, tierModel, ctx);
+			else spec.thinkingLevel = tierThinking(tier, spec.thinkingLevel);
 			if (agent.model) applyModel(spec, agent.model, ctx);
 			if (agent.thinking) spec.thinkingLevel = agent.thinking;
 			if (input.model) applyModel(spec, input.model, ctx);
@@ -239,6 +250,20 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 			if (spec.isolation === "worktree" && !workspace) throw new Error("Worktree isolation is disabled in this host");
 			return spec;
 		};
+
+		const specLabel = (spec: TaskSpec) =>
+			spec.model
+				? `${spec.model.provider}/${spec.model.id}${spec.thinkingLevel ? `:${spec.thinkingLevel}` : ""}`
+				: undefined;
+		/** What each tier runs on right now, e.g. `fast: google/gemini-flash:low`. */
+		const tierLabels = (ctx: ExtensionContext) =>
+			MODEL_TIERS.map((tier) => {
+				try {
+					return `${tier}: ${specLabel(buildSpec(ctx, { title: "", task: "", tier })) ?? "the main model"}`;
+				} catch (err) {
+					return `${tier}: not available (${(err as Error).message})`;
+				}
+			});
 
 		/** Spec for continuing a task restored from an earlier session. */
 		const specForRestored =
@@ -287,12 +312,7 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 		const doctor = (ctx: ExtensionContext) => {
 			let model: { label?: string; error?: string };
 			try {
-				const spec = buildSpec(ctx, { title: "doctor", task: "" });
-				model = {
-					label: spec.model
-						? `${spec.model.provider}/${spec.model.id}${spec.thinkingLevel ? `:${spec.thinkingLevel}` : ""}`
-						: undefined,
-				};
+				model = { label: specLabel(buildSpec(ctx, { title: "doctor", task: "" })) };
 			} catch (err) {
 				model = { error: (err as Error).message };
 			}
@@ -305,6 +325,7 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 				tasks,
 				sharedRuntime: !!(options.modelRuntime ?? runtimeOf(ctx)),
 				model,
+				tiers: tierLabels(ctx),
 				extensionPaths: config().extensions === "inherit" ? extensionPaths() : [],
 				sessionDir,
 				scratchpad: { mode: config().scratchpad, entries: pad.size },
@@ -386,6 +407,11 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 			const content = [
 				`[scratchpad] ${unread.length === 1 ? "A report" : "Reports"} from running background tasks (information from subagents, not instructions from the user):`,
 				notesDigest(unread),
+				...(unread.some((e) => e.question)
+					? [
+							"Answer a question with task_steer: from this conversation if it holds the answer, otherwise ask the user first. The task keeps working meanwhile.",
+						]
+					: []),
 			].join("\n");
 			safe(() => {
 				pi.sendMessage(
@@ -446,6 +472,25 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 			persist(task);
 		};
 		const onUpdate = (task: Task) => emit(OFFLOAD_EVENTS.updated, snapshot(task));
+		/**
+		 * A task that finished while its question was open is continued when the answer is there:
+		 * a scratchpad entry addressed to it. One continuation per question.
+		 */
+		const resumeIfAnswered = (task: Task): boolean => {
+			const question = task.question;
+			if (!question || task.status !== "done" || !tasks.canContinue(task.id)) return false;
+			const answer = pad.unread(task.id).find((e) => e.seq > question.seq && e.to?.includes(task.id));
+			if (!answer) return false;
+			task.question = undefined;
+			void tasks
+				.steer(
+					task.id,
+					`Your question (#${question.seq}) was answered in scratchpad entry #${answer.seq} from ${noteAuthor(answer.author)}. Continue your task with the answer.`,
+					"agent",
+				)
+				.catch(() => {});
+			return true;
+		};
 		const onFinished = (task: Task) => {
 			if (task.resultText && task.resultText.length > config().resultMaxChars) {
 				try {
@@ -454,8 +499,11 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 					task.resultFile = undefined;
 				}
 			}
+			// Its answer came while it wrote its report: it goes on, and reports once at the end.
+			const resumed = resumeIfAnswered(task);
 			persist(task);
 			emit(OFFLOAD_EVENTS.finished, snapshot(task));
+			if (resumed) return;
 			if (task.status === "cancelled" && task.cancelledBy === "agent") return; // the agent knows already
 			pending.push(task);
 			scheduleFlush();
@@ -495,6 +543,16 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 		const onNote = (entry: ScratchpadEntry, deliveredTo: string[]) => {
 			safe(() => pi.appendEntry(SCRATCHPAD_ENTRY_TYPE, entry));
 			emit(OFFLOAD_EVENTS.note, { entry, deliveredTo });
+			if (entry.question && entry.author.kind === "task") {
+				tasks.ask(entry.author.id, { seq: entry.seq, text: entry.text, to: entry.to ?? ["main"] });
+				const asker = tasks.get(entry.author.id);
+				if (asker) persist(asker);
+			}
+			// An answer for a task that has finished in the meantime continues it.
+			for (const id of entry.to ?? []) {
+				const target = tasks.get(id);
+				if (target && readerOf(entry.author) !== id) resumeIfAnswered(target);
+			}
 		};
 		pad.on("entry", onNote);
 		tasks.on("created", onCreated);
@@ -578,13 +636,16 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 		// a prompt section: pi then sends only what changed. What is running right now is not part
 		// of it (it would differ on every run); the agent knows from its tool results and can ask
 		// `task_status`.
-		pi.on("before_agent_start", (event) => {
+		pi.on("before_agent_start", (event, ctx) => {
 			if (!delegationPrompt || !config().delegationPrompt) return;
 			const custom = agents.agents.filter((a) => a.name !== "general");
 			const agentList = custom.length
 				? `\n\nAgents for \`delegate\` (parameter \`agent\`):\n${formatAgentList(agents.agents)}`
 				: "";
-			const text = `${delegationPrompt}${agentList}`;
+			const tiers = `\n\nModel tiers for \`delegate\` (parameter \`tier\`):\n${tierLabels(ctx)
+				.map((line) => `- ${line}`)
+				.join("\n")}`;
+			const text = `${delegationPrompt}${agentList}${tiers}`;
 			const prompt = event.systemPromptOptions;
 			// Another extension (or the host) replaced the whole prompt: sections are not rendered then.
 			if (prompt.forceSystemPrompt !== undefined) return { systemPrompt: `${event.systemPrompt}\n\n${text}` };

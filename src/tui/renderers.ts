@@ -78,7 +78,14 @@ function resultText(result: ToolResultLike): string {
 
 /** renderCall/renderResult for the offload tools, keyed by tool name. */
 export function toolRenderers(
-	name: "delegate" | "task_status" | "task_steer" | "task_cancel" | "scratchpad_write" | "scratchpad_read",
+	name:
+		| "delegate"
+		| "task_status"
+		| "task_steer"
+		| "task_cancel"
+		| "scratchpad_write"
+		| "scratchpad_read"
+		| "ask_question",
 ) {
 	const title = (theme: Theme, label: string, rest: string) =>
 		`${theme.fg("toolTitle", theme.bold(label))}${rest ? ` ${theme.fg("muted", rest)}` : ""}`;
@@ -87,8 +94,18 @@ export function toolRenderers(
 			switch (name) {
 				case "delegate": {
 					const agent = typeof args.agent === "string" && args.agent !== "general" ? `[${args.agent}] ` : "";
-					const iso = args.isolation === "worktree" ? theme.fg("dim", " (worktree)") : "";
+					const notes = [
+						args.isolation === "worktree" ? "worktree" : "",
+						typeof args.tier === "string" ? args.tier : "",
+					]
+						.filter(Boolean)
+						.join(", ");
+					const iso = notes ? theme.fg("dim", ` (${notes})`) : "";
 					return new Text(title(theme, "delegate", `${agent}${oneLine(String(args.title ?? ""), 60)}`) + iso, 0, 0);
+				}
+				case "ask_question": {
+					const to = Array.isArray(args.to) && args.to.length ? `→ ${args.to.join(", ")} ` : "";
+					return new Text(title(theme, "ask", `${to}${oneLine(String(args.question ?? ""), 70)}`), 0, 0);
 				}
 				case "task_status":
 					return new Text(title(theme, "task status", String(args.id ?? "all")), 0, 0);

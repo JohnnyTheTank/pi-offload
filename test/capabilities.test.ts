@@ -173,7 +173,13 @@ describe("subagent capabilities", () => {
 		const session = await start(SessionManager.inMemory(dir));
 		await session.prompt("LIMITED");
 		await vi.waitFor(() => expect(offload!.tasks.get("t1")?.status).toBe("done"), WAIT);
-		expect(subTools[0]?.sort()).toEqual(["mcp__probe__echo", "read", "scratchpad_read", "scratchpad_write"]);
+		expect(subTools[0]?.sort()).toEqual([
+			"ask_question",
+			"mcp__probe__echo",
+			"read",
+			"scratchpad_read",
+			"scratchpad_write",
+		]);
 	});
 
 	it("records subagent usage in the main session", async () => {

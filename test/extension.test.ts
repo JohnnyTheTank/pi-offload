@@ -79,6 +79,14 @@ describe("pi-offload extension", () => {
 			path.join(agentDir, "agents", "docs.md"),
 			"---\ndescription: Writes documentation\ntools: read, write\n---\nYou write docs.",
 		);
+		fs.writeFileSync(
+			path.join(agentDir, "agents", "watch.md"),
+			"---\ndescription: Watches things\ntier: fast\n---\nYou watch.",
+		);
+		fs.writeFileSync(
+			path.join(agentDir, "agents", "pinned.md"),
+			"---\ndescription: Has its own model\nmodel: faux/brain:medium\n---\nYou are pinned.",
+		);
 		fs.mkdirSync(repo);
 		git(repo, "init", "-q", "-b", "main");
 		git(repo, "config", "user.name", "Test");
@@ -95,7 +103,7 @@ describe("pi-offload extension", () => {
 		mainGate = new Promise<void>((r) => (releaseMain = r));
 		mainHolding = false;
 
-		const faux = fauxProvider({ provider: "faux", models: [{ id: "brain" }] });
+		const faux = fauxProvider({ provider: "faux", models: [{ id: "brain" }, { id: "small" }] });
 		const brain: FauxResponseFactory = async (context, options) => {
 			const system = systemText(context);
 			const last = context.messages.at(-1);
@@ -106,12 +114,20 @@ describe("pi-offload extension", () => {
 				if (firstUser.includes("WRITE") && results.length === 0) {
 					return fauxAssistantMessage([fauxToolCall("write", { path: "b.txt", content: "b\n" })]);
 				}
+				if (firstUser.includes("ASK") && results.length === 0) {
+					return fauxAssistantMessage([
+						fauxToolCall("ask_question", {
+							question: "Tabs or spaces?",
+							...(firstUser.includes("ASKPEER") ? { to: ["t9"] } : {}),
+						}),
+					]);
+				}
 				if (firstUser.includes("WATCH") && results.length === 0) {
 					return fauxAssistantMessage([
 						fauxToolCall("scratchpad_write", { text: "ERROR seen in the log", to: ["main"] }),
 					]);
 				}
-				if (/SLOW|WATCH/.test(firstUser) && results.length === (firstUser.includes("WATCH") ? 1 : 0)) {
+				if (/SLOW|WATCH|ASK/.test(firstUser) && results.length === (/WATCH|ASK/.test(firstUser) ? 1 : 0)) {
 					await new Promise<void>((resolve, reject) => {
 						(firstUser.includes("SLOW2") ? gate2 : gate).then(resolve);
 						options?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
@@ -141,7 +157,7 @@ describe("pi-offload extension", () => {
 		offload = createOffload({
 			agentDir,
 			configFiles: false,
-			config: { resultMaxChars: 2000 },
+			config: { resultMaxChars: 2000, models: { fast: "faux/small:low" } },
 			resultBatchMs: 300,
 			subagent: { agentDir, contextFiles: false, skills: false },
 			workspace: undefined,
@@ -276,12 +292,120 @@ describe("pi-offload extension", () => {
 		expect(offload.tasks.get("t1")).toMatchObject({ status: "done" });
 	});
 
+	it("routes a task to the model of its tier", async () => {
+		const model = (id: string) => offload.tasks.get(id)?.modelLabel;
+		expect(await call("delegate", { title: "Watch", task: "x", tier: "fast" })).toContain(
+			"Task t1 started on faux/small:low",
+		);
+		// A tier without a model of its own: the default model, thinking more.
+		await call("delegate", { title: "Debug", task: "x", tier: "strong" });
+		expect(model("t2")).toBe("faux/brain:high");
+		await call("delegate", { title: "Normal", task: "x" });
+		expect(model("t3")).toBe("faux/brain:off");
+		// An agent file can set the tier, and the call can still change it.
+		await call("delegate", { title: "A", task: "x", agent: "watch" });
+		expect(model("t4")).toBe("faux/small:low");
+		await call("delegate", { title: "B", task: "x", agent: "watch", tier: "standard" });
+		expect(model("t5")).toBe("faux/brain:off");
+		// A model pinned by the agent file or named in the call wins over the tier.
+		await call("delegate", { title: "C", task: "x", agent: "pinned", tier: "fast" });
+		expect(model("t6")).toBe("faux/brain:medium");
+		await call("delegate", { title: "D", task: "x", tier: "fast", model: "faux/brain:minimal" });
+		expect(model("t7")).toBe("faux/brain:minimal");
+		// The main agent is told what each tier runs on.
+		expect(mainSystem.at(-1)).toContain("- fast: faux/small:low");
+		expect(mainSystem.at(-1)).toContain("- strong: faux/brain:high");
+		const log = vi.spyOn(console, "log").mockImplementation(() => {});
+		try {
+			await main.prompt("/offload doctor");
+			expect(log.mock.calls.map((c) => String(c[0])).join("\n")).toContain("tier fast: faux/small:low");
+		} finally {
+			log.mockRestore();
+		}
+	});
+
+	it("passes a task's question to the main agent and the answer back, without stopping the task", async () => {
+		await call("delegate", { title: "Format", task: "ASK and format" });
+		await vi.waitFor(() => expect(reports()).toHaveLength(1), WAIT);
+		expect(reports()[0]).toContain('t1 "Format" → main (question): Tabs or spaces?');
+		expect(reports()[0]).toContain("Answer a question with task_steer");
+		const task = offload.tasks.get("t1")!;
+		expect(task.status).toBe("running");
+		expect(task.question).toMatchObject({ text: "Tabs or spaces?", to: ["main"] });
+		await vi.waitFor(() => expect(main.isStreaming).toBe(false), WAIT);
+		expect(await call("task_status", {})).toContain("asks: Tabs or spaces?");
+		expect(await call("task_steer", { id: "t1", message: "tabs" })).toContain("sent to the running subagent");
+		expect(task.question).toBeUndefined();
+		release();
+		await done("t1");
+		await vi.waitFor(() => expect(results()).toHaveLength(1), WAIT);
+		expect(results()[0]).not.toContain("Open question");
+	});
+
+	it("reports a question that is still open at the end, and an answer continues the task", async () => {
+		release();
+		await call("delegate", { title: "Format", task: "ASK and format" });
+		await done("t1");
+		await vi.waitFor(() => expect(results()).toHaveLength(1), WAIT);
+		expect(results()[0]).toContain("Open question from this task (#1, to main): Tabs or spaces?");
+		await vi.waitFor(() => expect(main.isStreaming).toBe(false), WAIT);
+		expect(await call("task_steer", { id: "t1", message: "tabs" })).toContain("the task continues");
+		await vi.waitFor(() => expect(offload.tasks.get("t1")?.runs).toBe(2), WAIT);
+		await done("t1");
+		expect(offload.tasks.get("t1")?.question).toBeUndefined();
+	});
+
+	it("continues a finished task when its question to another task is answered on the scratchpad", async () => {
+		release();
+		await call("delegate", { title: "Format", task: "ASKPEER and format" });
+		await done("t1");
+		const task = offload.tasks.get("t1")!;
+		expect(task.question).toMatchObject({ to: ["t9"] });
+		const asked = offload.tasks.transcript("t1").find((e) => e.kind === "tool_result");
+		expect(asked).toMatchObject({ text: expect.stringContaining("Question #1 sent to t9 (not running right now") });
+		// Not for this task: nothing happens.
+		offload.scratchpad.write({ kind: "user" }, { text: "unrelated" });
+		expect(task.runs).toBe(1);
+		offload.scratchpad.write({ kind: "main" }, { text: "Use tabs", to: ["t1"] });
+		await vi.waitFor(() => expect(task.runs).toBe(2), WAIT);
+		await done("t1");
+		expect(task.question).toBeUndefined();
+		expect(task.steers.at(-1)).toContain("Your question (#1) was answered in scratchpad entry #3 from main agent");
+		const notes = offload.tasks.transcript("t1").filter((e) => e.kind === "note");
+		expect(notes.map((e) => e.text).join("\n")).toContain("Use tabs");
+		// One continuation per question.
+		offload.scratchpad.write({ kind: "main" }, { text: "And 4 wide", to: ["t1"] });
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(task.runs).toBe(2);
+	});
+
+	it("an answer that comes during the final report continues the task, which reports once", async () => {
+		await call("delegate", { title: "Format", task: "ASKPEER and format" });
+		const task = offload.tasks.get("t1")!;
+		await vi.waitFor(() => expect(task.question).toBeDefined(), WAIT);
+		await vi.waitFor(() => expect(task.turns).toBe(1), WAIT);
+		await new Promise((resolve) => setTimeout(resolve, 100)); // it is now writing its report
+		offload.scratchpad.write({ kind: "main" }, { text: "Use tabs", to: ["t1"] });
+		release();
+		await vi.waitFor(() => expect(task.runs).toBe(2), WAIT);
+		await done("t1");
+		await vi.waitFor(() => expect(results()).toHaveLength(1), WAIT);
+		await new Promise((resolve) => setTimeout(resolve, 500));
+		expect(results()).toHaveLength(1);
+	});
+
 	it("delegates with an agent definition and restricts its tools", async () => {
 		expect(await call("delegate", { title: "Docs", task: "write the docs", agent: "docs" })).toMatch(
 			/^TOOL Task t1 started with agent docs/,
 		);
 		await done("t1");
-		expect(subTools["write the docs"]?.sort()).toEqual(["read", "scratchpad_read", "scratchpad_write", "write"]);
+		expect(subTools["write the docs"]?.sort()).toEqual([
+			"ask_question",
+			"read",
+			"scratchpad_read",
+			"scratchpad_write",
+			"write",
+		]);
 		expect(await call("delegate", { title: "x", task: "y", agent: "nope" })).toContain('Unknown agent "nope"');
 	});
 

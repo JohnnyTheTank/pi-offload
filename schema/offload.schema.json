@@ -11,6 +11,25 @@
 			"type": "string",
 			"description": "Default subagent model, \"provider/id[:thinking]\". Default: the main model."
 		},
+		"models": {
+			"type": "object",
+			"properties": {
+				"fast": {
+					"type": "string",
+					"description": "Watching, simple lookups, mechanical edits."
+				},
+				"standard": {
+					"type": "string",
+					"description": "Normal work. Default: subagentModel."
+				},
+				"strong": {
+					"type": "string",
+					"description": "Hard debugging, design, reviews of risky changes."
+				}
+			},
+			"additionalProperties": false,
+			"description": "Model per tier, \"provider/id[:thinking]\". The main agent picks a tier for each task. A tier without a model uses the default model with less (fast) or more (strong) thinking."
+		},
 		"defaultAgent": {
 			"type": "string",
 			"description": "Agent used when delegate names none. Default \"general\"."

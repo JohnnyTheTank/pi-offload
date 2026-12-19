@@ -113,6 +113,16 @@ export interface Task {
 	worktree?: WorktreeInfo;
 	/** Highest scratchpad entry this task has seen. Saved with the task record. */
 	notesSeen?: number;
+	/** A question the task asked (`ask_question`) that nobody has answered yet. */
+	question?: TaskQuestion;
+}
+
+export interface TaskQuestion {
+	/** Number of the scratchpad entry that holds the question. */
+	seq: number;
+	text: string;
+	/** Who was asked: "main" (the dispatcher, for the user) or task ids. */
+	to: string[];
 }
 
 export type TranscriptEntry =
@@ -183,4 +193,6 @@ export interface ScratchpadEntry {
 	topic?: string;
 	/** Task ids the entry is meant for. Undefined: everyone. */
 	to?: string[];
+	/** The author waits for an answer to this entry. */
+	question?: boolean;
 }
