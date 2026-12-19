@@ -57,10 +57,14 @@ describe("compat", () => {
 			{ sourceInfo: { path: "/ext/a.ts", scope: "temporary" } },
 			{ sourceInfo: { path: "/ext/b.ts", scope: "user" } },
 			{ sourceInfo: { path: "<inline>", scope: "temporary" } },
+			{ sourceInfo: { path: "builtin:read", scope: "temporary", source: "builtin" } },
+			{ sourceInfo: { path: "builtin:mcp", scope: "temporary" } },
+			{ sourceInfo: { path: "/ext/d.ts", scope: "temporary", source: "cli" } },
 		];
 		const argv = ["node", "pi", "-e", "./c.ts", "--extension", "npm:some-pkg", "-e", "/ext/a.ts"];
 		expect(temporaryExtensionPaths(tools, [], argv, "/work")).toEqual([
 			path.resolve("/ext/a.ts"),
+			path.resolve("/ext/d.ts"),
 			path.resolve("/work/c.ts"),
 		]);
 	});
