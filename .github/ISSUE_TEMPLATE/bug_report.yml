@@ -1,0 +1,46 @@
+name: Bug report
+description: Something does not work as described
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start pi with …
+        2. Ask the main agent to …
+        3. …
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of /offload doctor
+      description: Remove private paths or names if needed. Never paste API keys.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      placeholder: pi-offload 0.2.0, pi 1.10.0, Node 24.1, macOS 26
+    validations:
+      required: true
+  - type: dropdown
+    id: host
+    attributes:
+      label: Where does it run?
+      options:
+        - pi TUI
+        - pi print/json/rpc mode
+        - my own SDK host
+    validations:
+      required: true

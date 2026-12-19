@@ -110,6 +110,8 @@ const { session } = await createAgentSession({
 	resourceLoader: loader,
 	sessionManager: SessionManager.inMemory(cwd),
 });
+// Fires session_start: pi-offload loads its config files and agent definitions.
+await session.bindExtensions({});
 
 showMainAgent(session);
 showTasks();

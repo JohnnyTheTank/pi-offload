@@ -1,0 +1,65 @@
+# Architecture
+
+pi-offload is a pi extension whose core has no UI. The core runs subagents and tracks tasks. The extension layer connects it to pi's tools, commands, messages and session file. The TUI layer draws it.
+
+```
+src/
+  index.ts             public API; the default export is the extension
+  offload.ts           createOffload(): wires core, extension and TUI together
+  core/                no UI, no ExtensionAPI
+    task-manager.ts    queue, concurrency, steering, continuation, limits, events, transcripts
+    child-session.ts   builds a subagent: DefaultResourceLoader + createAgentSession + bindExtensions
+    agents.ts          built-in agents, markdown agent files
+    config.ts          offload.json loading, validation (typebox), layering
+    worktree.ts        git worktree provider
+    store.ts           saved sessions, result files, transcripts from session files
+    model-spec.ts      "provider/id[:thinking]"
+    compat.ts          the one private pi field we read, CLI flags, -e extension paths
+    format.ts          text for tools, commands, messages
+    prompts.ts         delegation and subagent prompts
+  extension/           uses ExtensionAPI
+    tools.ts           delegate, task_status, task_steer, task_cancel
+    commands.ts        /tasks, /steer, /cancel, /offload
+    doctor.ts          /offload doctor and /offload config reports
+    ui-proxy.ts        forwards dialogs of subagent extensions to the user
+  tui/
+    browser.ts         task browser overlay (list + live transcript)
+    widget.ts          active tasks above the editor, footer status
+    renderers.ts       tool call/result and result-message rendering
+```
+
+## A task's life
+
+1. **delegate.** The tool calls `buildSpec()` in `offload.ts`, which resolves the agent, model, thinking level, limits, isolation, project trust, the `-e` extension paths and the session directory. Then it calls `TaskManager.start()`, which returns at once.
+2. **launch.** When a slot is free, the manager acquires a worktree if needed, then calls the session factory. `child-session.ts` builds a `DefaultResourceLoader` that discovers extensions like the CLI does and adds the CLI's built-in MCP, codemode and tool-search extensions. Its `extensionsOverride` hook removes pi-offload itself. The factory then creates the session with `createAgentSession` (sharing the main session's `ModelRuntime`) and calls `bindExtensions` so `session_start` fires and MCP servers connect.
+3. **run.** The manager sends the prompt. Session events are reduced to a few: `tool_start`, `tool_end`, `turn` (with usage), `retry`, `error`, `settled`. These update the task, its transcript and usage, and enforce the turn limit.
+4. **steer.** A running task gets `session.steer()`, which pi delivers before the next model call. A finished task is queued for a continuation run on the same session, reopened from its file if it was released.
+5. **finish.** `settled` ends the run. For worktree tasks, the provider commits and inspects the branch. Then `finished` fires.
+6. **report.** `offload.ts` writes the task record into the main session (`appendEntry("offload-task")`). If the result is long, it writes the full text to a file. It batches results that finish together into one `offload-result` message, sent with `deliverAs: "steer"` and `triggerTurn: true`.
+7. **release.** Beyond `maxRetained` finished tasks, the oldest sessions get a `session_shutdown` (so extensions can clean up) and are disposed. Worktrees are removed at the same time. Saved sessions stay on disk for continuations.
+
+## Persistence
+
+- **Task records** are custom entries in the main session file, appended on creation, start, steer and finish. The last record per task wins.
+- **Subagent sessions** are ordinary pi session files under `~/.pi/agent/offload/sessions/<main session id>/`.
+- On `session_start`, records are read back. Tasks that were queued or running are marked `interrupted`, and the main agent gets one note listing them. The transcript of a restored task is rebuilt from its session file the first time someone opens it.
+
+Two forks of the same main session share the files of tasks they both know. Continuing such a task in both forks appends to the same subagent session.
+
+## Session boundaries
+
+`/reload`, `/new`, `/resume`, `/fork` and quitting end the main session, and pi-offload stops all of its subagents at that point. A subagent cannot outlive the session that owns its records, because its result would have nowhere to go. After `/reload` or `/resume`, the stopped tasks show as `interrupted` and continue on `/steer`.
+
+## Why in-process SDK sessions
+
+Each subagent is a full `AgentSession` in the same Node process, not a `pi` subprocess:
+
+- Steering, aborting and continuing are direct method calls with no RPC protocol.
+- Subagents share the main session's model runtime: credentials, OAuth tokens, custom providers and model registrations.
+- The extension also works inside SDK hosts that never start the pi CLI.
+
+The cost is that a subagent which blocks the event loop, for example an extension doing synchronous heavy work, slows down everything. Tools that run commands (`bash`) spawn their own processes as usual.
+
+## Compatibility
+
+pi-offload uses pi's public extension and SDK API, with one exception. `compat.ts` reads the `ModelRuntime` from `ctx.modelRegistry`, a field that is private in pi's types, because `ExtensionContext` does not offer the runtime. If it disappears, subagents create a runtime from the agent directory instead. They then have the same file-based credentials but not providers registered at runtime. CI tests against the pinned pi version and the latest release.

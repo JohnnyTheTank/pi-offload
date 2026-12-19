@@ -90,3 +90,16 @@ describe("format", () => {
 		expect(resultMessage(task({ resultFile: "/tmp/r.md", resultText: "x" }), 100)).toContain("Full result: /tmp/r.md");
 	});
 });
+
+describe("worktree summary", () => {
+	it("explains branches with and without changes", () => {
+		const wt = { repoRoot: "/r", path: "/wt/t1", branch: "offload/t1-x", base: "0123456789abcdef" };
+		expect(resultMessage(task({ worktree: { ...wt, commits: 0 } }), 100)).toContain(
+			"no changes on branch `offload/t1-x`. The branch is deleted when the task is cleaned up.",
+		);
+		expect(resultMessage(task({ worktree: { ...wt, commits: 1 } }), 100)).toContain("The checkout stays at /wt/t1");
+		expect(resultMessage(task({ worktree: { ...wt, commits: 1, removed: true } }), 100)).not.toContain(
+			"checkout stays",
+		);
+	});
+});

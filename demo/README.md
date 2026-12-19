@@ -1,66 +1,68 @@
 # Demo
 
-Zwei Wege zum Ausprobieren. Beide arbeiten im Ordner [`playground/`](playground/): ein kleines JS-Projekt mit absichtlich kaputten Funktionen und fehlschlagenden Tests (`npm test` dort).
+Two ways to try pi-offload on [`playground/`](playground/), a small JavaScript project with deliberately broken functions and failing tests (`npm test` inside it).
 
-## Vorbereitung
+## Setup
 
 ```bash
 npm install
-cp .env.example .env    # GEMINI_API_KEY=… eintragen (die Datei ist git-ignoriert)
+cp .env.example .env    # add GEMINI_API_KEY=… and/or ANTHROPIC_API_KEY=…; .env is git-ignored
 ```
 
-Modelle wählst du im Format `provider/id[:thinking]`, entweder in `.env` oder direkt vor dem Befehl:
+Pick models as `provider/id[:thinking]`, in `.env` or in front of the command:
 
-| Variable                     | für                                   | Standard                         |
-| ---------------------------- | ------------------------------------- | -------------------------------- |
-| `PI_DISPATCH_MODEL`          | Hauptagent (`demo:sdk`)               | `google/gemini-flash-latest:low` |
-| `PI_DISPATCH_SUBAGENT_MODEL` | Subagents (`demo:sdk` und `demo:tui`) | wie Hauptagent                   |
+| Variable                    | For                                     | Default                          |
+| --------------------------- | --------------------------------------- | -------------------------------- |
+| `PI_OFFLOAD_MODEL`          | the main agent (`demo:sdk`, `demo:tui`) | `google/gemini-flash-latest:low` |
+| `PI_OFFLOAD_SUBAGENT_MODEL` | subagents                               | same as the main agent           |
 
 ```bash
-PI_DISPATCH_MODEL=google/gemini-4-neon:high PI_DISPATCH_SUBAGENT_MODEL=anthropic/claude-sonnet-5-5:medium npm run demo:sdk
+PI_OFFLOAD_MODEL=google/gemini-4-neon:high PI_OFFLOAD_SUBAGENT_MODEL=anthropic/claude-sonnet-5-5:medium npm run demo:sdk
 ```
 
-Jeder Provider braucht seinen Key in `.env` (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY` …) oder ein `pi /login`.
+Each provider needs its key in `.env` (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, …) or a `pi /login`.
 
-## 1. Eigener SDK-Host (`npm run demo:sdk`)
+## 1. Your own SDK host: `npm run demo:sdk`
 
-[`sdk-host.ts`](sdk-host.ts) ist ein Mini-Terminal um eine pi-`AgentSession`, ganz ohne pi-TUI. Er zeigt, wie man die Erweiterung über `extensionFactories` einbindet und `dispatch.tasks` direkt steuert.
+[`sdk-host.ts`](sdk-host.ts) is a small terminal program around a pi `AgentSession`, without pi's TUI. It shows how to load the extension through `extensionFactories` and how to drive `offload.tasks` directly.
 
-| Eingabe              | Wirkung                                                                           |
-| -------------------- | --------------------------------------------------------------------------------- |
-| normaler Text        | an den Hauptagent; läuft er gerade, wird der Text als Steer-Nachricht eingespeist |
-| `/tasks [id]`        | Liste bzw. Details mit Ergebnis                                                   |
-| `/steer <id> <text>` | Task umlenken bzw. fortsetzen                                                     |
-| `/cancel <id\|all>`  | abbrechen                                                                         |
-| `/stop`              | aktuellen Turn des Hauptagenten abbrechen                                         |
-| `/quit`              | beenden                                                                           |
+| Input                | Effect                                                                     |
+| -------------------- | -------------------------------------------------------------------------- |
+| any text             | goes to the main agent; while it is busy, the text steers its current turn |
+| `/tasks [id]`        | list tasks, or show one with its result                                    |
+| `/steer <id> <text>` | redirect a running task, or continue a finished one                        |
+| `/cancel <id\|all>`  | cancel                                                                     |
+| `/log <id> [n]`      | the last entries of a task's transcript                                    |
+| `/stop`              | abort the main agent's current turn                                        |
+| `/quit`              | exit                                                                       |
 
-## 2. pi-TUI (`npm run demo:tui`)
+## 2. pi's TUI: `npm run demo:tui`
 
-Startet die normale pi-Oberfläche im Playground mit `-e ../../src/index.ts`. Das Modell des Hauptagenten setzt du dort mit der Shell-Variable `PI_DISPATCH_MODEL`. Die Variable aus `.env` greift hier nicht, weil die Shell sie vor dem Laden der Datei auswertet. Das Subagent-Modell kommt aus `PI_DISPATCH_SUBAGENT_MODEL` in `.env`.
+Starts pi in the playground with `-e ../../src/index.ts`. Set the main model with `PI_OFFLOAD_MODEL` in your shell: the value in `.env` is not used here, because the shell expands the variable before `.env` is loaded. The subagent model comes from `PI_OFFLOAD_SUBAGENT_MODEL` in `.env`, or from pi's flag:
 
 ```bash
-PI_DISPATCH_MODEL=google/gemini-4-neon:high npm run demo:tui
-# oder als pi-Flags:
+PI_OFFLOAD_MODEL=google/gemini-4-neon:high npm run demo:tui
 npm run demo:tui -- --subagent-model anthropic/claude-sonnet-5-5:medium
 ```
 
-Über dem Editor erscheint ein Widget mit den laufenden Tasks. `/tasks`, `/steer` und `/cancel` funktionieren auch, während der Agent arbeitet.
+Active tasks show above the editor. <kbd>Alt</kbd>+<kbd>O</kbd> or `/tasks` opens the task browser. `/tasks`, `/steer` and `/cancel` work while the agent is busy.
 
-## Szenario zum Durchspielen
+## A scenario to walk through
 
 1. `Fix the failing tests in this project. Do not change the tests.`
-   → Der Hauptagent ruft `delegate` auf, meldet „t1 gestartet“ und ist sofort wieder frei.
-2. Gleich danach: `Was macht topWords eigentlich?`
-   → Der Hauptagent antwortet, während t1 weiterarbeitet.
-3. `/tasks`, dann `/tasks t1`
-   → Status, aktuelles Tool, Tokens.
-4. `/steer t1 Füge auch JSDoc-Kommentare zu jeder Funktion hinzu.`
-   → t1 übernimmt die Anweisung beim nächsten Schritt.
-5. Ein zweiter Auftrag: `Add a CLI bin/textstats.js that prints all stats for a file, with a test.`
-   → t2 läuft parallel.
-6. `/cancel t2`, oder dem Hauptagent sagen: „Brich die CLI ab.“
-7. Wenn t1 fertig ist, kommt das Ergebnis von selbst, und der Hauptagent fasst es zusammen.
-8. `/steer t1 Jetzt noch ein Test für leere Eingaben` → t1 macht mit seinem bisherigen Kontext weiter.
+   The main agent calls `delegate`, reports that `t1` started, and is free again.
+2. Right after: `What does topWords do?`
+   The main agent answers while `t1` keeps working.
+3. `/tasks`, then open `t1` (or `/tasks t1` in the SDK host).
+   You see its status, current tool, tokens and transcript.
+4. `/steer t1 Also add JSDoc comments to every function.`
+   `t1` takes the instruction at its next step.
+5. A second task: `Add a CLI bin/textstats.js that prints all stats for a file, with a test. Use a worktree.`
+   `t2` runs in parallel on its own branch.
+6. `/cancel t2`, or tell the main agent "stop the CLI task".
+7. When `t1` is done, its result arrives on its own and the main agent summarizes it.
+8. `/steer t1 Now add a test for empty input.`
+   `t1` continues with its previous context.
+9. `/offload doctor` shows what the subagents inherit.
 
-Danach setzt `npm run demo:reset` das Playground zurück.
+`npm run demo:reset` restores the playground afterwards. Branches from worktree tasks stay in this repository; delete them with `git branch -D offload/…`.

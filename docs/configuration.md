@@ -1,0 +1,61 @@
+# Configuration
+
+pi-offload reads two optional JSON files:
+
+| File                       | Scope                                                                                |
+| -------------------------- | ------------------------------------------------------------------------------------ |
+| `~/.pi/agent/offload.json` | all projects (`$PI_CODING_AGENT_DIR/offload.json` if you moved pi's agent directory) |
+| `.pi/offload.json`         | one project; the nearest one from the working directory upwards                      |
+
+The project file is read only in [trusted projects](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/security.md), and its values override the global file. Files are read when a session starts, so after editing one, use `/reload` or start a new session.
+
+Add the schema for completion and validation in your editor:
+
+```json
+{
+	"$schema": "https://raw.githubusercontent.com/JohnnyTheTank/pi-offload/main/schema/offload.schema.json"
+}
+```
+
+Unknown keys are ignored with a warning. A value with the wrong type is ignored with an error, and the default applies. pi-offload reports both when the session starts, and `/offload doctor` lists them again.
+
+## Settings
+
+| Key                    | Default     | Meaning                                                                                                                                         |
+| ---------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `subagentModel`        | main model  | Default subagent model, `provider/id[:thinking]`. See [Models](../README.md#models) for what overrides it.                                      |
+| `defaultAgent`         | `"general"` | Agent used when `delegate` names none.                                                                                                          |
+| `maxConcurrent`        | `4`         | Subagents running at the same time (1–64). More tasks wait in a queue.                                                                          |
+| `maxRetained`          | `20`        | Finished tasks whose sessions stay loaded. Older ones are released and reopened from disk when continued.                                       |
+| `maxTurns`             | `200`       | Model turns per run. At the limit the subagent is asked to wrap up. `0` means no limit.                                                         |
+| `graceTurns`           | `3`         | Turns after the wrap-up request before the run is aborted and marked failed.                                                                    |
+| `timeoutMinutes`       | `0`         | Wall-clock limit per run. The run is aborted and marked failed. `0` means none.                                                                 |
+| `resultMaxChars`       | `8000`      | Result characters put into the main agent's context. Longer results are truncated, and the full text is written to a file named in the message. |
+| `reportUsage`          | `true`      | Record each subagent model call in the main session (`kind: "subagent"`), so pi's footer and session totals include subagent tokens and cost.   |
+| `persistSessions`      | `true`      | Save subagent sessions under `~/.pi/agent/offload/sessions/`, so tasks can be continued after a restart.                                        |
+| `sessionRetentionDays` | `30`        | Delete saved subagent sessions not touched for this many days. `0` keeps them.                                                                  |
+| `extensions`           | `"inherit"` | `"inherit"`: subagents load the same extensions as the main agent. `"none"`: only pi's built-in tools.                                          |
+| `mcp`                  | `true`      | Connect MCP servers in subagents.                                                                                                               |
+| `delegationPrompt`     | `true`      | Add the delegation rules to the main agent's system prompt. Turn off if you only want to delegate on request.                                   |
+| `widget`               | `true`      | Show active tasks above the editor.                                                                                                             |
+| `shortcut`             | `"alt+o"`   | Key that opens the task browser. `""` disables it. Read from the global file only, when pi starts.                                              |
+
+## Where a value comes from
+
+From lowest to highest precedence:
+
+1. built-in defaults
+2. `~/.pi/agent/offload.json`
+3. `.pi/offload.json` (trusted projects only)
+4. `createOffload({ config })` in an SDK host
+
+`/offload config` prints every setting with its value and source.
+
+## Related pi flags and variables
+
+| Flag or variable                          | Effect                                                   |
+| ----------------------------------------- | -------------------------------------------------------- |
+| `--subagent-model provider/id[:thinking]` | Subagent model for this run. Overrides `subagentModel`.  |
+| `PI_OFFLOAD_SUBAGENT_MODEL`               | Same, as an environment variable. The flag wins over it. |
+| `--no-extensions`, `--no-mcp`             | Apply to subagents too.                                  |
+| `--no-skills`, `--no-context-files`       | Apply to subagents too.                                  |

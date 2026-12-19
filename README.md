@@ -1,138 +1,209 @@
-# pi-dispatch
+# pi-offload
 
-Eine Erweiterung für den [pi coding agent](https://github.com/earendil-works/pi). Der Hauptagent gibt Arbeit schnell an **Subagents im Hintergrund** ab und bleibt dadurch ansprechbar. Laufende Subagents kannst du jederzeit **umlenken, fortsetzen oder abbrechen**.
+**Background subagents for [pi](https://github.com/earendil-works/pi).** The main agent hands work to subagents that run in the background, so it stays free to talk to you. You can watch, redirect, continue or cancel each subagent while it works.
 
-Die Subagents laufen **im selben Prozess über das pi SDK** (`createAgentSession`), ohne Subprozess und ohne RPC. Die Erweiterung funktioniert in der pi-TUI und genauso in einem eigenen SDK-Host.
+[![CI](https://github.com/JohnnyTheTank/pi-offload/actions/workflows/ci.yml/badge.svg)](https://github.com/JohnnyTheTank/pi-offload/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![pi 1.10+](https://img.shields.io/badge/pi-1.10%2B-8a63d2)
+![Node 22.19+](https://img.shields.io/badge/node-22.19%2B-339933)
+
+![The task browser: four background tasks with status, turns, tokens and cost](docs/assets/task-browser.svg)
+
+- **Responsive main agent.** `delegate` returns at once. Results come back on their own as messages, and the main agent summarizes them.
+- **Steer while it works.** Send a running subagent a new instruction, continue a finished one with its full context, or cancel it. Do this through the main agent, with slash commands, or from the task browser.
+- **Subagents have your whole setup.** Each subagent is an in-process pi SDK session (`createAgentSession`) with the same extensions, MCP servers, skills, context files and credentials as the main agent. pi-offload itself is the only extension it leaves out, so subagents cannot delegate further.
+- **Live task browser.** `/tasks` or <kbd>Alt</kbd>+<kbd>O</kbd> lists every task. Open one to follow its transcript as it happens.
+- **Agents.** Use the built-in `scout` (read-only) and `reviewer` agents, or write your own as markdown files with a model, a tool allowlist, a turn limit and a prompt.
+- **Git worktree isolation.** With `isolation: "worktree"`, a task works on its own branch in a separate checkout. Parallel edits do not collide.
+- **Survives restarts.** Tasks are saved with the session. After a restart, `/steer` continues any of them where it stopped.
+- **Budget and cost.** Turn limits with a wrap-up request, optional timeouts, and per-task tokens and cost. Subagent spend counts in pi's session totals.
+- **Works in your own SDK host.** `createOffload()` returns the extension and a UI-free `TaskManager`, so you can drive tasks from code.
+
+## Install
+
+```bash
+pi install git:github.com/JohnnyTheTank/pi-offload
+```
+
+To try it for one run without installing:
+
+```bash
+git clone https://github.com/JohnnyTheTank/pi-offload
+cd pi-offload && npm install
+pi -e ./src/index.ts
+```
+
+pi-offload needs pi 1.10 or later and Node 22.19 or later. Run `/offload doctor` to check what it sees.
+
+## Try this first
+
+In any project, ask for something that takes a while:
 
 ```
- du ──► Hauptagent ──delegate──► Subagent t1 (eigene AgentSession)
-         │  ▲                    Subagent t2 …
-         │  └──── Ergebnis kommt von selbst als Nachricht zurück
-         └─ bleibt frei für Rückfragen, neue Aufträge, Steuerung
+Find out why the build is slow and fix the worst offender.
 ```
 
-## Wie es funktioniert
+The main agent calls `delegate`, says that task `t1` started, and ends its turn. Then try:
 
-- **`delegate`** startet einen Subagent und kehrt **sofort** mit einer Task-ID zurück. Der Hauptagent antwortet kurz und beendet seinen Turn.
-- Ist ein Subagent fertig, schickt die Erweiterung das Ergebnis als `dispatch-result`-Nachricht in den Hauptthread (`deliverAs: "steer"`, `triggerTurn: true`). Der Hauptagent fasst es dann von selbst zusammen.
-- Der Hauptagent **behält alle Tools**. Ein Zusatz im System-Prompt legt ihm nahe, alles Größere zu delegieren und Kleinigkeiten selbst zu erledigen.
-- Subagents erben Zugangsdaten (`ModelRuntime`) und Arbeitsverzeichnis des Hauptagenten, und standardmäßig auch Modell und Thinking-Level. Sie laden `AGENTS.md` und Skills, aber **keine** Extensions, können also nicht selbst weiter delegieren.
-- Es laufen höchstens 4 Subagents gleichzeitig (einstellbar), weitere warten in der Queue.
+1. Ask it something unrelated. It answers right away while `t1` keeps working.
+2. Press <kbd>Alt</kbd>+<kbd>O</kbd> (or type `/tasks`) and open `t1` to watch its transcript.
+3. Press <kbd>s</kbd> in the browser, or type `/steer t1 only touch the webpack config`. `t1` picks this up before its next step.
+4. When `t1` is done, its report arrives as a message and the main agent summarizes it.
+5. `/steer t1 now also update the docs` continues the finished task with everything it already knows.
 
-## Steuerung
+![A task's live transcript in the task browser, with a steering message](docs/assets/transcript.svg)
 
-| Über den Hauptagent (einfach weiterschreiben)               | Direkt, ohne LLM (laufen auch während der Agent arbeitet) |
-| ----------------------------------------------------------- | --------------------------------------------------------- |
-| `task_status` – Übersicht oder Details                      | `/tasks [id]`                                             |
-| `task_steer` – laufenden Task umlenken, fertigen fortsetzen | `/steer <id> <text>`                                      |
-| `task_cancel` – abbrechen                                   | `/cancel <id\|all>`                                       |
+## How it works
 
-- **Steer bei laufendem Task:** Die Nachricht wird nach dem aktuellen Schritt eingespeist, also bevor der Subagent das Modell das nächste Mal fragt. Der Subagent wird zusätzlich angewiesen, im Abschlussbericht trotzdem den ganzen Auftrag abzudecken.
-- **Direkte Eingriffe** (`/steer`, `tasks.steer()` aus einem SDK-Host) landen als Notiz im Kontext des Hauptagenten. So versteht er das Ergebnis, obwohl er die Anweisung nicht selbst gegeben hat.
-- **Steer bei fertigem Task:** Der Subagent macht mit seinem vollen Kontext weiter und meldet sich erneut.
-- **Steer bei wartendem Task:** Der Text wird an den Auftrag angehängt.
-- In der TUI zeigt ein Widget über dem Editor die laufenden Tasks mit ihrer aktuellen Aktivität. In der Fußzeile steht, wie viele laufen.
+```
+ you ──► main agent ──delegate──► subagent t1  (own AgentSession, same extensions + MCP)
+          │    ▲                  subagent t2  (git worktree on branch offload/t2-…)
+          │    └── results arrive as messages; the main agent summarizes them
+          └─ stays free: answers questions, starts more tasks, steers or cancels
+```
 
-## Anderes Modell für die Subagents
+1. A system-prompt addition tells the main agent to delegate anything that needs more than one or two quick tool calls. The main agent keeps all its own tools for small things.
+2. `delegate` starts a subagent and returns a task id. At most `maxConcurrent` subagents run at once (default 4). Further tasks wait in a queue.
+3. While a subagent works, the TUI shows it above the editor. The task browser shows the full transcript.
+4. When it finishes, the result goes into the main session as an `offload-result` message, which starts a turn. Results that finish together are batched into one message. A long result is truncated in context, and the full text is written to a file whose path is in the message.
 
-Haupt- und Subagents können verschiedene Modelle und Provider nutzen, z. B. einen schnellen Dispatcher und gründliche Arbeiter. Das Format ist `provider/id[:thinking]`. Die erste gesetzte Quelle gilt:
+## Controlling tasks
 
-1. `model`-Parameter im `delegate`-Aufruf, nur wenn du den Hauptagent ausdrücklich darum bittest
-2. `createDispatch({ model: "anthropic/claude-sonnet-5-5:medium" })` im SDK
-3. pi-Flag `--subagent-model anthropic/claude-sonnet-5-5:medium`
-4. Umgebungsvariable `PI_DISPATCH_SUBAGENT_MODEL`
-5. sonst das aktuelle Modell des Hauptagenten
+| Through the main agent       | Directly (no LLM; works while the agent is busy) | In the task browser            |
+| ---------------------------- | ------------------------------------------------ | ------------------------------ |
+| `task_status` list or detail | `/tasks [id]`, `/offload log <id> [n]`           | <kbd>Enter</kbd> opens a task  |
+| `task_steer` redirect        | `/steer <id> <message>`                          | <kbd>s</kbd> steer or continue |
+| `task_cancel`                | `/cancel <id\|all>`                              | <kbd>c</kbd> twice cancels     |
+
+What a steer does depends on the task's state:
+
+- **Running:** the message is injected before the subagent's next model call.
+- **Queued:** the message is added to the task's instructions.
+- **Finished, failed, cancelled or interrupted:** the subagent continues with its full previous context and reports again.
+
+When you steer directly, the main agent gets a short note about it, so it understands the next result.
+
+## Subagents have the same capabilities
+
+A subagent loads resources the way the pi CLI does:
+
+- **Extensions:** everything from your settings, installed packages and extension directories. Extensions you passed with `pi -e` for this run are included too.
+- **Built-ins:** the MCP, codemode and tool-search extensions that the CLI adds.
+- **MCP servers:** from `mcp.json`. Each subagent connects its own clients.
+- **Also loaded:** skills, `AGENTS.md`/`CLAUDE.md` context files, and project-trust decisions.
+- **Model access:** the main session's model runtime, so providers and credentials are shared.
+
+When a subagent's extension asks a question (a permission prompt, an MCP sign-in), the dialog shows in your TUI. It is labelled with the task, and dialogs appear one at a time.
+
+pi's `--no-extensions`, `--no-mcp`, `--no-skills` and `--no-context-files` flags apply to subagents too. The config keys `extensions: "none"` and `mcp: false` turn these off for subagents only.
+
+## Agents
+
+| Agent      | Tools                    | Use                                                         |
+| ---------- | ------------------------ | ----------------------------------------------------------- |
+| `general`  | same as the main agent   | default, any task                                           |
+| `scout`    | `read grep find ls`      | read-only exploration, reports files and how things connect |
+| `reviewer` | `read grep find ls bash` | finds bugs and risks, may run tests, never edits            |
+
+Add your own in `~/.pi/agent/agents/*.md` or, in trusted projects, in `.pi/agents/*.md`:
+
+```markdown
+---
+
+description: Writes and updates documentation
+model: anthropic/claude-sonnet-5-5:low
+tools: read, grep, find, ls, write, edit
+max_turns: 40
+---
+
+You write documentation for developers. Match the existing style of the docs folder.
+```
+
+The main agent sees the list of agents and picks one with `delegate({ agent: "docs-writer", … })`. The fields and precedence rules are in [docs/agents.md](docs/agents.md).
+
+## Models
+
+Subagents can use a different model and provider than the main agent, for example a fast main agent with thorough subagents. The format is `provider/id[:thinking]`. The first source that is set wins:
+
+1. `model` in the `delegate` call (the main agent sets this only if you ask for a specific model)
+2. the agent definition's `model`
+3. `createOffload({ model })` in an SDK host
+4. the pi flag `--subagent-model`
+5. the environment variable `PI_OFFLOAD_SUBAGENT_MODEL`
+6. `subagentModel` in `offload.json`
+7. the main agent's current model and thinking level
 
 ```bash
 pi --model google/gemini-4-neon:high --subagent-model anthropic/claude-sonnet-5-5:medium
 ```
 
-Beide Provider brauchen Zugangsdaten, z. B. `GEMINI_API_KEY` und `ANTHROPIC_API_KEY`. Die Subagents nutzen dieselbe `ModelRuntime` wie der Hauptagent.
+## Worktree isolation
 
-## Installation in pi
-
-```bash
-pi install git:github.com/JohnnyTheTank/pi-dispatch
+```
+delegate({ title: "CSV export", task: "…", isolation: "worktree" })
 ```
 
-Zum Ausprobieren ohne Installation:
+The task gets its own git worktree on a new branch `offload/<id>-<title>-<hash>`. When it finishes, its changes are committed on that branch, and the result message names the branch with a diffstat. Review and merge the branch as you would any other. When the task is cleaned up (pi exits, or the task's session is released), the worktree is removed, and so is the branch if it has no commits. Details and limits are in [docs/worktrees.md](docs/worktrees.md).
 
-```bash
-pi -e /pfad/zu/pi-dispatch/src/index.ts
+## Configuration
+
+Settings live in `~/.pi/agent/offload.json` and, in trusted projects, in `.pi/offload.json`. A project file overrides the global one. Every key is optional:
+
+```json
+{
+	"$schema": "https://raw.githubusercontent.com/JohnnyTheTank/pi-offload/main/schema/offload.schema.json",
+	"subagentModel": "anthropic/claude-sonnet-5-5:medium",
+	"maxConcurrent": 4,
+	"maxTurns": 200,
+	"timeoutMinutes": 30
+}
 ```
 
-## Im eigenen SDK-Host
+`/offload config` shows the effective settings and where each value comes from. All keys are documented in [docs/configuration.md](docs/configuration.md).
+
+## In your own SDK host
 
 ```ts
-import {
-	createAgentSession,
-	DefaultResourceLoader,
-	getAgentDir,
-	SessionManager,
-} from "@earendil-works/pi-coding-agent";
-import { createDispatch } from "pi-dispatch";
+import { createAgentSession, DefaultResourceLoader, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { createOffload } from "pi-offload";
 
-const dispatch = createDispatch({ maxConcurrent: 3 });
-const loader = new DefaultResourceLoader({ cwd, agentDir: getAgentDir(), extensionFactories: [dispatch.extension] });
+const offload = createOffload();
+const loader = new DefaultResourceLoader({ cwd, agentDir: getAgentDir(), extensionFactories: [offload.extension] });
 await loader.reload();
-const { session } = await createAgentSession({
-	cwd,
-	resourceLoader: loader,
-	sessionManager: SessionManager.inMemory(cwd),
-});
+const { session } = await createAgentSession({ cwd, resourceLoader: loader });
+await session.bindExtensions({});
 
-// Mit dem Hauptagent reden. Nicht awaiten: prompt() endet erst mit dem Lauf.
-void session.prompt("Fix the failing tests");
+void session.prompt("Fix the failing tests"); // resolves when the turn ends; keep your UI free
 
-// Direkte Steuerung, ohne LLM
-dispatch.tasks.on("update", (task) => console.log(task.id, task.status, task.activity));
-dispatch.tasks.on("finished", (task) => console.log(task.id, task.resultText));
-await dispatch.tasks.steer("t1", "use pnpm instead of npm");
-await dispatch.tasks.cancel("t1");
+offload.tasks.on("update", (task) => console.log(task.id, task.status, task.activity));
+await offload.tasks.steer("t1", "use pnpm instead of npm");
+console.log(offload.tasks.transcript("t1"));
 ```
 
-`dispatch.tasks` ist ein UI-freier `TaskManager` mit `start`, `steer`, `cancel`, `cancelAll`, `get`, `list`, `active`, `shutdown` und den Events `update` und `finished`.
+See [docs/sdk.md](docs/sdk.md) for the options, events and shutdown. A complete terminal host is in [demo/sdk-host.ts](demo/sdk-host.ts).
 
-### Optionen von `createDispatch`
+## Limitations
 
-| Option                                         | Standard                          |                                                                |
-| ---------------------------------------------- | --------------------------------- | -------------------------------------------------------------- |
-| `maxConcurrent`                                | 4                                 | gleichzeitig laufende Subagents                                |
-| `maxRetained`                                  | 20                                | fertige Tasks, deren Session für Fortsetzungen erhalten bleibt |
-| `model`                                        | siehe oben                        | Modell der Subagents: `Model` oder `"provider/id[:thinking]"`  |
-| `thinkingLevel`                                | aus `model`, sonst wie Hauptagent | Thinking-Level der Subagents                                   |
-| `modelRuntime`                                 | die des Hauptagenten              | Zugangsdaten und Provider                                      |
-| `subagent.tools`                               | pi-Standard                       | Tool-Allowlist der Subagents                                   |
-| `subagent.appendSystemPrompt` / `systemPrompt` | –                                 | Prompt der Subagents erweitern oder ersetzen                   |
-| `subagent.extensions`                          | –                                 | Inline-Extensions für die Subagents                            |
-| `subagent.contextFiles`, `subagent.skills`     | `true`                            | AGENTS.md und Skills laden                                     |
-| `delegationPrompt`                             | eingebaut                         | Zusatz zum Hauptprompt; `false` schaltet ihn ab                |
-| `resultMaxChars`                               | 8000                              | maximale Länge eines Ergebnisses im Hauptkontext               |
-| `commands`                                     | `true`                            | `/tasks`, `/steer`, `/cancel` registrieren                     |
-| `createSession`                                | SDK                               | eigene Session-Fabrik, z. B. für Tests                         |
+- **Shared directory.** Subagents without worktree isolation share the working tree. Two tasks editing the same files at the same time will interfere. The main agent is told to avoid that, or to use worktrees.
+- **Not a sandbox.** Subagents can do everything your main agent can, including running commands. Worktrees separate git changes, not processes.
+- **Model runtime access.** To share credentials, pi-offload reads the model runtime from `ctx.modelRegistry`. This field is private in pi's types. If a pi release removes it, subagents fall back to the default runtime from your agent directory, and `/offload doctor` reports it. The integration tests fail if this path breaks.
+- **Memory.** Each subagent holds a full pi session in memory, MCP connections included. Finished sessions are released after `maxRetained` tasks and reopened from disk when you continue them.
 
-## Demo
+## Documentation
 
-Siehe [demo/README.md](demo/README.md). Kurz:
+- [Configuration](docs/configuration.md): every setting, files, precedence
+- [Agents](docs/agents.md): built-in agents, writing your own
+- [Worktrees](docs/worktrees.md): isolation, branches, cleanup
+- [SDK hosts](docs/sdk.md): `createOffload`, the `TaskManager` API, events
+- [Architecture](docs/architecture.md): how the pieces fit together
+- [Troubleshooting](docs/troubleshooting.md)
+- [Demo](demo/README.md): a playground project and a scripted walkthrough
+- [Changelog](CHANGELOG.md)
 
-```bash
-npm install
-cp .env.example .env   # GEMINI_API_KEY eintragen
-npm run demo:sdk       # eigener SDK-Host im Terminal
-npm run demo:tui       # pi-TUI mit geladener Erweiterung
-```
+## Contributing
 
-## Entwicklung
+Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for the setup and checks. `npm run check` runs lint, typecheck and the full test suite. The tests need no API keys.
 
-```bash
-npm run typecheck
-npm test
-```
+## License
 
-Die Tests in `test/integration.test.ts` laufen über das echte pi SDK und brauchen kein LLM: pi-ai's Faux-Provider spielt Hauptagent und Subagent. Sie prüfen, dass der Hauptagent während eines laufenden Subagents antwortet, dass Steer-Nachrichten ankommen, dass Abbrechen und Fortsetzen funktionieren und dass das Ergebnis von selbst einen Turn im Hauptthread auslöst.
-
-Getestet mit `@earendil-works/pi-coding-agent` 1.10.0.
-
-### Bekannte Grenze
-
-Damit Subagents dieselben Zugangsdaten nutzen, liest die Erweiterung die `ModelRuntime` aus `ctx.modelRegistry`. Das ist ein in TypeScript privates Feld, weil `ExtensionContext` die Runtime nicht direkt anbietet. Fehlt das Feld in einer künftigen pi-Version, fällt die Erweiterung auf die Standard-Runtime aus `~/.pi/agent` zurück. Alternativ kannst du `modelRuntime` explizit übergeben. Der Integrationstest schlägt fehl, wenn dieser Weg bricht.
+[MIT](LICENSE)

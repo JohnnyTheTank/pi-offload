@@ -93,9 +93,12 @@ export function formatTaskList(tasks: readonly Readonly<Task>[]): string {
 export function worktreeSummary(task: Readonly<Task>): string | undefined {
 	const wt = task.worktree;
 	if (!wt) return undefined;
-	if (!wt.commits) return `Worktree: no changes (branch ${wt.branch} was removed).`;
+	if (!wt.commits) {
+		return `Worktree: no changes on branch \`${wt.branch}\`. The branch is deleted when the task is cleaned up.`;
+	}
 	const stat = wt.diffstat ? `\n${wt.diffstat.trim()}` : "";
-	return `Worktree: ${wt.commits} commit(s) on branch \`${wt.branch}\` (based on ${wt.base.slice(0, 10)}). Review with \`git diff ${wt.base.slice(0, 10)}...${wt.branch}\`, merge with \`git merge ${wt.branch}\`.${stat}`;
+	const where = wt.removed ? "" : ` The checkout stays at ${wt.path} until the task is cleaned up.`;
+	return `Worktree: ${wt.commits} commit(s) on branch \`${wt.branch}\` (based on ${wt.base.slice(0, 10)}). Review with \`git diff ${wt.base.slice(0, 10)}...${wt.branch}\`, merge with \`git merge ${wt.branch}\`.${where}${stat}`;
 }
 
 /** Content of the message that reports a finished run to the main agent. */

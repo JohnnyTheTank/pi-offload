@@ -98,6 +98,11 @@ describe("subagent capabilities", () => {
 			}
 			if (last.includes('"toolResult"')) return fauxAssistantMessage("Delegated.");
 			if (last.includes("[offload]")) return fauxAssistantMessage("Noted.");
+			if (last.includes("LIMITED")) {
+				return fauxAssistantMessage([
+					fauxToolCall("delegate", { title: "lim", task: "limited run", agent: "limited" }),
+				]);
+			}
 			return fauxAssistantMessage([fauxToolCall("delegate", { title: "caps", task: "use your tools" })]);
 		};
 		faux.setResponses(Array.from({ length: 60 }, () => brain));
@@ -160,6 +165,15 @@ describe("subagent capabilities", () => {
 		expect(subResults.join()).toContain("probe ok");
 		expect(subResults.join()).toContain("mcp echo: hi");
 		expect(offload!.tasks.get("t1")!.resultText).toBe("capabilities ok");
+	});
+
+	it("treats an agent's tools as a strict allowlist, extension and MCP tools included", async () => {
+		fs.mkdirSync(path.join(dir, "agents"));
+		fs.writeFileSync(path.join(dir, "agents", "limited.md"), "---\ntools: read, mcp__probe__echo\n---\nLimited.");
+		const session = await start(SessionManager.inMemory(dir));
+		await session.prompt("LIMITED");
+		await vi.waitFor(() => expect(offload!.tasks.get("t1")?.status).toBe("done"), WAIT);
+		expect(subTools[0]?.sort()).toEqual(["mcp__probe__echo", "read"]);
 	});
 
 	it("records subagent usage in the main session", async () => {

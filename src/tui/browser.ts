@@ -276,8 +276,8 @@ export class TaskBrowser implements Component, Focusable {
 			const agent = task.agent && task.agent !== "general" ? th.fg("muted", ` [${task.agent}]`) : "";
 			const stats = [
 				`${task.status} ${elapsed(task, now)}`,
-				`${task.turns} turns`,
-				`${formatTokens(task.usage.input)}/${formatTokens(task.usage.output)}`,
+				task.turns ? `${task.turns} turn${task.turns === 1 ? "" : "s"}` : "",
+				task.turns ? `${formatTokens(task.usage.input)}/${formatTokens(task.usage.output)}` : "",
 				formatCost(task.usage.cost),
 			]
 				.filter(Boolean)
@@ -311,8 +311,14 @@ export class TaskBrowser implements Component, Focusable {
 			);
 		header.push(th.fg("borderMuted", "─".repeat(width)));
 
-		const all = transcriptLines(this.tasks.transcript(task.id), width, th);
-		if (task.status === "running" && task.activity) all.push(th.fg("accent", `◐ ${oneLine(task.activity, width - 2)}`));
+		const entries = this.tasks.transcript(task.id);
+		const all = transcriptLines(entries, width, th);
+		// A tool call still running is the last entry: mark it instead of repeating it.
+		if (task.status === "running") {
+			if (entries.at(-1)?.kind === "tool")
+				all[all.length - 1] = th.fg("accent", `◐${(all.at(-1) ?? "").replace(/^.*?⚙/, "")}`);
+			else if (task.activity) all.push(th.fg("accent", `◐ ${oneLine(task.activity, width - 2)}`));
+		}
 		const height = Math.max(3, this.bodyHeight() - header.length);
 		const maxScroll = Math.max(0, all.length - height);
 		this.scroll = Math.min(this.scroll, maxScroll);

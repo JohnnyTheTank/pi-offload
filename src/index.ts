@@ -30,7 +30,7 @@ export {
 	type OffloadConfig,
 	validateConfig,
 } from "./core/config.ts";
-export { formatTaskList, resultMessage, taskDetail, taskLine } from "./core/format.ts";
+export { formatCost, formatTaskList, formatTokens, resultMessage, taskDetail, taskLine } from "./core/format.ts";
 export { parseModelSpec, resolveModelSpec, THINKING_LEVELS } from "./core/model-spec.ts";
 export { DELEGATION_PROMPT, SUBAGENT_PROMPT } from "./core/prompts.ts";
 export {

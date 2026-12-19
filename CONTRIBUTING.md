@@ -1,0 +1,53 @@
+# Contributing
+
+Thanks for helping. Bug reports, ideas and pull requests are all welcome.
+
+## Setup
+
+```bash
+git clone https://github.com/JohnnyTheTank/pi-offload
+cd pi-offload
+npm install
+npm run check
+```
+
+You need Node 22.19 or later and git. The tests use pi-ai's faux provider, temporary git repositories and a tiny MCP server, so they need no API keys and no network.
+
+## Scripts
+
+| Script                  | What it does                                                             |
+| ----------------------- | ------------------------------------------------------------------------ |
+| `npm run check`         | lint, typecheck, tests with coverage (what CI runs)                      |
+| `npm test`              | tests only; `npm run test:watch` to keep them running                    |
+| `npm run lint`          | Biome lint and format check; `npm run format` fixes what it can          |
+| `npm run build`         | compiles `src/` to `dist/`                                               |
+| `npm run check:package` | build, publint and `npm pack --dry-run`                                  |
+| `npm run schema`        | regenerates `schema/offload.schema.json` after config changes            |
+| `npm run screenshots`   | re-renders the README images from the real task browser                  |
+| `npm run test:live`     | the demo scenario against real models; needs keys in `.env`, costs money |
+| `npm run demo:sdk`      | the SDK demo host; see [demo/README.md](demo/README.md)                  |
+| `npm run demo:tui`      | pi with the extension loaded, in the playground                          |
+
+## Working on the code
+
+- [docs/architecture.md](docs/architecture.md) explains the layout. `src/core` must stay free of UI and `ExtensionAPI` code.
+- Add a test with every behaviour change. The extension and capability tests in `test/` show how to drive a real pi session with the faux provider.
+- Keep `src/core` coverage above the thresholds in `vitest.config.ts`.
+- Code, comments and docs are in English. Write docs in plain, short sentences.
+- Add a line to `CHANGELOG.md` under "Unreleased" for anything a user would notice.
+
+## Pull requests
+
+1. Fork, create a branch, make your change.
+2. Run `npm run check`.
+3. Open the pull request and describe what changed and why. Link the issue if there is one.
+
+CI runs the checks on Node 22 and 24, against the pinned pi version and the latest pi release.
+
+## Releases
+
+Maintainers only:
+
+1. Move the "Unreleased" entries in `CHANGELOG.md` under a new version heading.
+2. `npm version <patch|minor|major>`, then push the commit and tag.
+3. Run the "Release" workflow. It runs the checks and publishes to npm with provenance.

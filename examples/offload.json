@@ -1,0 +1,8 @@
+{
+	"$schema": "https://raw.githubusercontent.com/JohnnyTheTank/pi-offload/main/schema/offload.schema.json",
+	"subagentModel": "anthropic/claude-sonnet-5-5:medium",
+	"maxConcurrent": 3,
+	"maxTurns": 120,
+	"timeoutMinutes": 45,
+	"resultMaxChars": 6000
+}

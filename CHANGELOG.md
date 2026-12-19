@@ -1,0 +1,48 @@
+# Changelog
+
+All notable changes to pi-offload are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/). pi shows the entries newer than your installed version after an update.
+
+## [Unreleased]
+
+## [0.2.0] - 2026-12-19
+
+The project is now called pi-offload (it was pi-dispatch).
+
+### Added
+
+- Subagents load the same extensions, MCP servers, skills and context files as the main agent, including extensions passed with `pi -e`. pi-offload itself is left out, so subagents cannot delegate further.
+- Dialogs that subagent extensions open (permission prompts, MCP sign-in) appear in the TUI, labelled with the task and shown one at a time.
+- Agent definitions: built-in `general`, `scout` and `reviewer`, plus markdown files in `~/.pi/agent/agents/` and `.pi/agents/`. They set the model, thinking level, tool allowlist, turn limit, isolation and prompt. `delegate` takes an `agent` parameter.
+- Git worktree isolation with `isolation: "worktree"`: one branch per task, committed on finish, removed on cleanup.
+- Task browser overlay (`/tasks`, <kbd>Alt</kbd>+<kbd>O</kbd>) with a live transcript, steering, continuing and cancelling.
+- Tasks survive restarts. Records are saved in the main session and subagent sessions on disk, so tasks can be continued after `/resume` or a restart.
+- Turn budget (`maxTurns` with a wrap-up request and `graceTurns`) and an optional per-run timeout.
+- Subagent tokens and cost are recorded in the main session, so pi's footer and totals include them.
+- Results that finish together arrive as one message. Long results are also written to a file.
+- Config files `~/.pi/agent/offload.json` and `.pi/offload.json` with validation, a JSON schema, and `/offload config` to show each value's source.
+- `/offload doctor`, `/offload agents`, `/offload log <id>`.
+- `task_status` takes `log` to show the last transcript entries. `task_cancel` takes `all`.
+- `tasks.transcript(id)` and events on `pi.events` (`offload:created`, `offload:started`, `offload:updated`, `offload:steered`, `offload:usage`, `offload:finished`) for SDK hosts and other extensions.
+- Renderers for the tools and result messages.
+- Compiled output in `dist/` with type declarations for SDK hosts.
+
+### Changed
+
+- `createDispatch()` is now `createOffload()`. `maxConcurrent`, `maxRetained` and `resultMaxChars` moved into `config`.
+- Environment variables are now `PI_OFFLOAD_SUBAGENT_MODEL` and `PI_OFFLOAD_MODEL` (demo).
+- Message types are now `offload-result` and `offload-note`.
+- Subagent tools default to the tools pi's settings give the main agent.
+
+### Fixed
+
+- Late results after the host disposed the session no longer crash the process.
+
+## [0.1.0] - 2026-12-19
+
+### Added
+
+- First version as pi-dispatch: `delegate`, `task_status`, `task_steer` and `task_cancel` tools; `/tasks`, `/steer` and `/cancel` commands; a widget; subagents as in-process SDK sessions; separate subagent model with `--subagent-model`; an SDK demo host and a playground.
+
+[Unreleased]: https://github.com/JohnnyTheTank/pi-offload/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/JohnnyTheTank/pi-offload/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/JohnnyTheTank/pi-offload/releases/tag/v0.1.0

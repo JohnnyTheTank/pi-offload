@@ -40,7 +40,7 @@
 	"files": [
 		"src",
 		"dist",
-		"docs",
+		"docs/*.md",
 		"schema",
 		"CHANGELOG.md",
 		"README.md",
@@ -50,7 +50,7 @@
 		"extensions": [
 			"./src/index.ts"
 		],
-		"image": "https://raw.githubusercontent.com/JohnnyTheTank/pi-offload/main/docs/assets/banner.png"
+		"image": "https://raw.githubusercontent.com/JohnnyTheTank/pi-offload/main/docs/assets/task-browser.png"
 	},
 	"scripts": {
 		"build": "rm -rf dist && tsc -p tsconfig.build.json",
@@ -64,6 +64,7 @@
 		"check": "npm run lint && npm run typecheck && npm run test:coverage",
 		"check:package": "npm run build && publint && npm pack --dry-run",
 		"schema": "tsx scripts/write-schema.ts",
+		"screenshots": "tsx scripts/render-screenshots.ts",
 		"prepack": "npm run build",
 		"demo:sdk": "tsx demo/sdk-host.ts",
 		"demo:tui": "cd demo/playground && node --env-file-if-exists=../../.env ../../node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js -e ../../src/index.ts --model ${PI_OFFLOAD_MODEL:-google/gemini-flash-latest}",
@@ -78,7 +79,7 @@
 	"devDependencies": {
 		"@biomejs/biome": "^2.6.11",
 		"@earendil-works/pi-ai": "1.10.0",
-		"@earendil-works/pi-coding-agent": "^1.10.0",
+		"@earendil-works/pi-coding-agent": "1.10.0",
 		"@earendil-works/pi-tui": "1.10.0",
 		"@types/node": "^26.6.12",
 		"@vitest/coverage-v8": "^5.1.2",
