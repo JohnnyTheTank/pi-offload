@@ -48,6 +48,8 @@ export interface TaskManagerEvents {
 	usage: [task: Task, report: UsageReport];
 	/** A transcript entry was added. */
 	transcript: [task: Task, entry: TranscriptEntry];
+	/** The main agent got the task's result (see `markRead`). */
+	read: [task: Task];
 }
 
 export class TaskError extends Error {
@@ -60,7 +62,11 @@ export class TaskError extends Error {
 	}
 }
 
-/** Sent once when a run reaches its turn limit. */
+/**
+ * Sent once when a run reaches its turn limit, after a turn with tool calls: the next model call is
+ * certain then, and the request arrives with it. Sent after a final answer, it would start another
+ * turn and replace the report.
+ */
 export const WRAP_UP_MESSAGE =
 	"You have reached your turn limit. Stop working now: make no more tool calls and write your final report, including what is left undone.";
 
@@ -219,8 +225,31 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 
 	/** Whether a finished task can still be continued. */
 	canContinue(id: string): boolean {
+		return this.continueRefusal(id) === undefined;
+	}
+
+	/**
+	 * Why a message would not continue a finished task, as a fact (`its session was released and not
+	 * saved`). Undefined when it would: the task is finished and its session is loaded or saved.
+	 */
+	continueRefusal(id: string): string | undefined {
 		const entry = this.entries.get(normalizeId(id));
-		return !!entry && !isActive(entry.task.status) && (!!entry.handle || !!entry.task.sessionFile);
+		if (!entry) return "the task is unknown";
+		if (isActive(entry.task.status)) return "it is still running";
+		if (!entry.handle && !entry.task.sessionFile) return "its session was released and not saved";
+		return undefined;
+	}
+
+	/**
+	 * Note that the main agent has the result of the task's last run, e.g. after `task_status` showed
+	 * it. Hosts use the `read` event to drop a result they have not delivered yet. Ignored while the
+	 * task runs and for unknown ids.
+	 */
+	markRead(id: string): void {
+		const entry = this.entries.get(normalizeId(id));
+		if (!entry || isActive(entry.task.status) || entry.task.readAt) return;
+		entry.task.readAt = Date.now();
+		this.emit("read", entry.task);
 	}
 
 	/**
@@ -416,6 +445,7 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 		task.status = "running";
 		task.startedAt = Date.now();
 		task.endedAt = undefined;
+		task.readAt = undefined;
 		task.activity = pending ? "continuing…" : "starting…";
 		entry.cancelRequested = false;
 		this.emit("update", task);
@@ -457,6 +487,7 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 		entry.runTurns = 0;
 		entry.wrapUpSent = false;
 		entry.stopReason = undefined;
+		task.wrappedUp = undefined;
 		clearTimeout(entry.timer);
 		if (spec.timeoutMs && spec.timeoutMs > 0) {
 			entry.timer = setTimeout(() => {
@@ -487,19 +518,22 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 				return;
 			case "turn": {
 				task.turns++;
-				entry.runTurns++;
+				// An error or an abort is not work done: it does not use up the turn budget.
+				if (!event.failed) entry.runTurns++;
 				if (event.text) {
 					task.activity = oneLine(event.text, 120);
 					this.record(entry, { kind: "assistant", text: event.text, at });
 				}
 				if (event.usage) {
 					const u = event.usage.usage;
-					task.usage.input += (u.input ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0);
+					task.usage.input += (u.input ?? 0) + (u.cacheWrite ?? 0);
 					task.usage.output += u.output ?? 0;
+					if (u.cacheRead) task.usage.cacheRead = (task.usage.cacheRead ?? 0) + u.cacheRead;
 					task.usage.cost += u.cost?.total ?? 0;
 					this.emit("usage", task, event.usage);
 				}
-				this.enforceTurnLimit(entry, spec);
+				// Hosts that do not report tool calls: treat every turn as one that continues.
+				this.enforceTurnLimit(entry, spec, event.toolCalls !== 0);
 				break;
 			}
 			case "retry":
@@ -521,14 +555,17 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 		this.emit("update", task);
 	}
 
-	private enforceTurnLimit(entry: Entry, spec: TaskSpec): void {
+	private enforceTurnLimit(entry: Entry, spec: TaskSpec, continues: boolean): void {
 		const max = spec.maxTurns ?? 0;
 		if (max <= 0 || entry.task.status !== "running") return;
-		if (entry.runTurns >= max && !entry.wrapUpSent) {
+		// A turn without tool calls is the final answer: nothing to wrap up, and a message now would
+		// start another turn.
+		if (entry.runTurns >= max && !entry.wrapUpSent && continues) {
 			entry.wrapUpSent = true;
+			entry.task.wrappedUp = true;
 			this.record(entry, { kind: "info", text: `turn limit (${max}) reached: asked to wrap up`, at: Date.now() });
 			void entry.handle?.steer(WRAP_UP_MESSAGE).catch(() => {});
-		} else if (entry.runTurns >= max + Math.max(0, spec.graceTurns ?? 3) && !entry.stopReason) {
+		} else if (entry.runTurns >= max + Math.max(0, spec.graceTurns ?? 3) && !entry.stopReason && continues) {
 			entry.stopReason = `stopped after the turn limit of ${max} turns`;
 			void entry.handle?.abort().catch(() => {});
 		}

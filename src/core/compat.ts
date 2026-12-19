@@ -60,3 +60,12 @@ export function cliCapabilityFlags(argv: readonly string[] = process.argv): CliC
 		noContextFiles: has("--no-context-files", "-nc"),
 	};
 }
+
+/** Whether pi runs in print or json mode (`pi -p`, `--mode json`): the process exits when the run ends. */
+export function cliPrintMode(argv: readonly string[] = process.argv): boolean {
+	for (let i = 0; i < argv.length; i++) {
+		if (argv[i] === "-p" || argv[i] === "--print") return true;
+		if (argv[i] === "--mode" && (argv[i + 1] === "json" || argv[i + 1] === "text")) return true;
+	}
+	return false;
+}

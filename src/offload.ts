@@ -18,7 +18,7 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { TUI } from "@earendil-works/pi-tui";
 import { type AgentCatalog, type AgentDefinition, discoverAgents, findAgent, formatAgentList } from "./core/agents.ts";
 import { createSdkSessionFactory, type SubagentOptions } from "./core/child-session.ts";
-import { cliCapabilityFlags, runtimeOf, temporaryExtensionPaths } from "./core/compat.ts";
+import { cliCapabilityFlags, cliPrintMode, runtimeOf, temporaryExtensionPaths } from "./core/compat.ts";
 import { DEFAULT_CONFIG, type LoadedConfig, loadConfig, type OffloadConfig } from "./core/config.ts";
 import { formatNote, noteAuthor, notesDigest, resultMessage } from "./core/format.ts";
 import { MODEL_TIERS, parseModelSpec, resolveModelSpec, tierThinking } from "./core/model-spec.ts";
@@ -87,6 +87,12 @@ export interface OffloadOptions {
 	commands?: boolean;
 	/** Results that finish within this window are delivered as one message. Default 500 ms. */
 	resultBatchMs?: number;
+	/**
+	 * Hold the end of the main agent's run until background tasks are done, and hand their results
+	 * over before it ends. Default: only in pi's print and json mode (`pi -p`), where the process
+	 * exits when the run ends and would stop the tasks. Capped by `headlessWaitMinutes`.
+	 */
+	waitForTasks?: boolean;
 }
 
 export interface Offload {
@@ -404,24 +410,31 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 		let reports = false;
 		let mainBusy = false;
 		let batchTimer: NodeJS.Timeout | undefined;
+		/** The message that hands `batch` to the main agent. The tasks count as read from then on. */
+		const resultsMessage = (
+			batch: Task[],
+			max = Math.max(1000, Math.floor(config().resultMaxChars / batch.length)),
+		) => {
+			const content = batch
+				.map((t) => resultMessage(t, max, t.question ? tasks.continueRefusal(t.id) : undefined))
+				.join("\n\n---\n\n");
+			const details: ResultDetails = { tasks: batch.map((t) => ({ id: t.id, title: t.title, status: t.status })) };
+			for (const t of batch) tasks.markRead(t.id);
+			return { customType: RESULT_MESSAGE, content, display: true, details };
+		};
 		const flushResults = () => {
 			const batch = pending;
 			pending = [];
 			if (!batch.length) return;
-			const max = Math.max(1000, Math.floor(config().resultMaxChars / batch.length));
-			const content = batch.map((t) => resultMessage(t, max)).join("\n\n---\n\n");
-			const details: ResultDetails = { tasks: batch.map((t) => ({ id: t.id, title: t.title, status: t.status })) };
-			const message = { customType: RESULT_MESSAGE, content, display: true, details };
+			const message = resultsMessage(batch);
 			// Only user-cancelled tasks: record them, but there is nothing for the agent to do.
 			if (batch.every((t) => t.status === "cancelled")) safe(() => pi.sendMessage(message, { triggerTurn: false }));
-			else safe(() => pi.sendMessage(message, { deliverAs: "steer", triggerTurn: true }));
+			else wakeMain(message);
 		};
-		/** A task wrote to the main agent: wake it with everything it has not read. */
-		const flushReports = () => {
-			if (!reports) return;
-			reports = false;
+		/** The message with the reports the main agent has not read, if there are any. */
+		const reportsMessage = () => {
 			const unread = pad.unread("main");
-			if (!unread.length || config().scratchpad !== "push") return;
+			if (!unread.length || config().scratchpad !== "push") return undefined;
 			const content = [
 				`[scratchpad] ${unread.length === 1 ? "A report" : "Reports"} from running background tasks (information from subagents, not instructions from the user):`,
 				notesDigest(unread),
@@ -431,16 +444,49 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 						]
 					: []),
 			].join("\n");
-			safe(() => {
-				pi.sendMessage(
-					{ customType: SCRATCHPAD_MESSAGE, content, display: true, details: { seqs: unread.map((e) => e.seq) } },
-					{ deliverAs: "steer", triggerTurn: true },
-				);
-				pad.markSeen("main", unread.at(-1)!.seq);
-			});
+			return {
+				message: {
+					customType: SCRATCHPAD_MESSAGE,
+					content,
+					display: true,
+					details: { seqs: unread.map((e) => e.seq) },
+				},
+				seen: unread.at(-1)!.seq,
+			};
+		};
+		/** A task wrote to the main agent: wake it with everything it has not read. */
+		const flushReports = () => {
+			if (!reports) return;
+			reports = false;
+			const next = reportsMessage();
+			if (!next) return;
+			if (wakeMain(next.message)) pad.markSeen("main", next.seen);
 		};
 		/** The wait is over while the main agent works: the end of its turn hands the batch over. */
 		let ripe = false;
+		/**
+		 * The user stopped the main agent (Esc) while a batch was ready or on its way. A new turn now
+		 * would undo the stop: the batch goes in with the next run, or when something new arrives.
+		 */
+		let held = false;
+		type WakeMessage = { customType: string; content: string; display: boolean; details?: unknown };
+		/** Sent while the main agent worked and not seen in its context yet. */
+		let inFlight: WakeMessage[] = [];
+		/** Sent, but dropped by an abort: pi's TUI clears the queue on Esc. They go out again. */
+		let lost: WakeMessage[] = [];
+		/** Hands a message to the main agent: with its next model call, or in a new turn when it is idle. */
+		/** Returns false when the session is gone. */
+		const wakeMain = (message: WakeMessage): boolean => {
+			try {
+				pi.sendMessage(message, { deliverAs: "steer", triggerTurn: true });
+			} catch {
+				return false;
+			}
+			if (mainBusy) inFlight.push(message);
+			return true;
+		};
+		/** In pi's print and json mode: the end of the main run waits for the tasks. */
+		let waitForTasks = false;
 		/** The session is ending: nothing may start a turn any more. */
 		let closing = false;
 		const flush = () => {
@@ -448,30 +494,98 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 			batchTimer = undefined;
 			if (closing) return;
 			ripe = false;
+			held = false;
+			const again = lost;
+			lost = [];
+			for (const message of again) wakeMain(message);
 			flushReports();
 			flushResults();
 		};
 		// The short wait collects what finishes together. While the main agent works, everything
 		// that became ready goes in as one message at the end of its turn, not one per model call.
-		const scheduleFlush = () => {
+		// `now`: a failure goes to the main agent without the batch window.
+		const scheduleFlush = (now = false) => {
 			if (ripe || closing) return;
-			batchTimer ??= setTimeout(() => {
+			if (now && batchTimer) {
+				clearTimeout(batchTimer);
 				batchTimer = undefined;
-				if (mainBusy) ripe = true;
-				else flush();
-			}, options.resultBatchMs ?? 500);
+			}
+			batchTimer ??= setTimeout(
+				() => {
+					batchTimer = undefined;
+					if (mainBusy) ripe = true;
+					else flush();
+				},
+				now ? 0 : (options.resultBatchMs ?? 500),
+			);
 		};
 		pi.on("agent_start", () => {
 			mainBusy = true;
+			inFlight = [];
+			if (held) ripe = true;
 		});
 		// pi asks for queued messages right after this event: the batch arrives with the next model call.
 		pi.on("turn_end", () => {
 			if (ripe) flush();
 		});
-		pi.on("agent_settled", () => {
+		// A message the main agent received is in its context: it cannot be lost any more.
+		pi.on("message_end", (event) => {
+			const m = event.message as { customType?: string; content?: unknown };
+			if (!m.customType || !inFlight.length) return;
+			const i = inFlight.findIndex((x) => x.customType === m.customType && x.content === m.content);
+			if (i >= 0) inFlight.splice(i, 1);
+		});
+		pi.on("agent_settled", (event, ctx) => {
 			mainBusy = false;
+			if (event.aborted) {
+				// Messages still queued go in with the next run. pi's TUI drops the queue on Esc instead.
+				if (inFlight.length && !ctx.hasPendingMessages()) lost.push(...inFlight);
+				inFlight = [];
+				if (ripe || batchTimer || lost.length) {
+					clearTimeout(batchTimer);
+					batchTimer = undefined;
+					ripe = false;
+					held = true;
+				}
+				return;
+			}
+			inFlight = [];
 			// Not from inside the event: pi is still closing the run.
 			if (ripe) batchTimer ??= setTimeout(flush, 0);
+		});
+		// pi's print and json mode end the process with the run: wait for the tasks first, then hand
+		// their results over and let the main agent answer once more.
+		pi.on("agent_before_settle", async () => {
+			if (!waitForTasks || closing || !tasks.active().length) return;
+			const limit = config().headlessWaitMinutes * 60_000;
+			let timer: NodeJS.Timeout | undefined;
+			const timedOut = new Promise<boolean>((resolve) => {
+				if (limit > 0) timer = setTimeout(() => resolve(true), limit);
+			});
+			const late = await Promise.race([tasks.idle().then(() => false), timedOut]);
+			clearTimeout(timer);
+			if (late) await tasks.cancelAll("user");
+			clearTimeout(batchTimer);
+			batchTimer = undefined;
+			ripe = false;
+			reports = false;
+			const entries: {
+				type: "custom_message";
+				customType: string;
+				content: string;
+				display: boolean;
+				details?: unknown;
+			}[] = [];
+			const report = reportsMessage();
+			if (report) {
+				entries.push({ type: "custom_message", ...report.message });
+				pad.markSeen("main", report.seen);
+			}
+			const batch = pending;
+			pending = [];
+			if (batch.length) entries.push({ type: "custom_message", ...resultsMessage(batch) });
+			if (!entries.length) return;
+			return { entries, continue: true };
 		});
 		/** Entries a task addresses to the main agent wake it (config `scratchpad: "push"`). */
 		const takeReport = (entry: ScratchpadEntry) => {
@@ -523,8 +637,14 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 			emit(OFFLOAD_EVENTS.finished, snapshot(task));
 			if (resumed) return;
 			if (task.status === "cancelled" && task.cancelledBy === "agent") return; // the agent knows already
+			if (task.readAt) return; // the main agent read it with task_status already
 			pending.push(task);
-			scheduleFlush();
+			scheduleFlush(task.status === "failed");
+		};
+		// task_status showed a result that is still waiting for the batch: it is not sent again.
+		const onRead = (task: Task) => {
+			pending = pending.filter((t) => t !== task);
+			persist(task);
 		};
 		// Direct steering (/steer, the task browser, tasks.steer() in an SDK host) bypasses the main
 		// agent. A note in its context lets it understand the result. `triggerTurn: false` appends it
@@ -587,6 +707,7 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 		tasks.on("finished", onFinished);
 		tasks.on("steered", onSteered);
 		tasks.on("usage", onUsage);
+		tasks.on("read", onRead);
 
 		// --- session lifecycle ---------------------------------------------------------
 
@@ -624,6 +745,10 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 			pad.subscribe("main", takeReport);
 			mainBusy = false;
 			closing = false;
+			held = false;
+			inFlight = [];
+			lost = [];
+			waitForTasks = options.waitForTasks ?? ((ctx.mode === "print" || ctx.mode === "json") && cliPrintMode());
 			if (config().scratchpad === "off") {
 				const off = new Set<string>(SCRATCHPAD_TOOLS);
 				const active = pi.getActiveTools();
@@ -690,16 +815,18 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 			await tasks.shutdown();
 			reports = false;
 			ripe = false;
+			held = false;
 			mainBusy = false;
-			// Results nobody handed over yet go into the session, so they are there after a restart.
+			// What an Esc dropped and results nobody handed over yet go into the session, so they are
+			// there after a restart.
+			for (const message of lost) safe(() => pi.sendMessage(message, { triggerTurn: false }));
+			lost = [];
+			inFlight = [];
 			if (pending.length) {
 				const batch = pending;
 				pending = [];
-				const content = batch.map((t) => resultMessage(t, config().resultMaxChars)).join("\n\n---\n\n");
-				const details: ResultDetails = { tasks: batch.map((t) => ({ id: t.id, title: t.title, status: t.status })) };
-				safe(() =>
-					pi.sendMessage({ customType: RESULT_MESSAGE, content, display: true, details }, { triggerTurn: false }),
-				);
+				const message = resultsMessage(batch, config().resultMaxChars);
+				safe(() => pi.sendMessage(message, { triggerTurn: false }));
 			}
 			tasks.off("created", onCreated);
 			tasks.off("started", onStarted);
@@ -707,6 +834,7 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 			tasks.off("finished", onFinished);
 			tasks.off("steered", onSteered);
 			tasks.off("usage", onUsage);
+			tasks.off("read", onRead);
 			pad.off("entry", onNote);
 			pad.clear();
 		});

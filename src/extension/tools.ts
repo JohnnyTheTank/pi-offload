@@ -145,6 +145,8 @@ export function registerTools(pi: ExtensionAPI, deps: ToolDeps): void {
 					}`,
 				);
 			let text = taskDetail(task, deps.resultMax());
+			// It has the result now: a copy still waiting to be delivered is dropped.
+			if (task.resultText !== undefined || task.error) tasks.markRead(task.id);
 			if (params.log)
 				text += `\n\nlast ${params.log} transcript entries:\n${transcriptTail(tasks.transcript(task.id), params.log)}`;
 			return reply(text, { id: task.id, status: task.status });

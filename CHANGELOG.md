@@ -20,8 +20,15 @@ All notable changes to pi-offload are documented here. The format follows [Keep 
 - Questions that block nobody. A subagent asks the user (through the main agent) or another task with `ask_question` and keeps working. The answer reaches it while it runs, or continues it after it has finished. Open questions show in the task list and in the task's result.
 - Reports to the main agent. A subagent that writes a scratchpad entry with `to: ["main"]` wakes the main agent while the task keeps running. A task that watches a log, a terminal or a build can tell you what it sees as it happens.
 
+- In print and json mode (`pi -p`), the main run waits for background tasks and answers their results before pi exits. Before, the tasks were stopped when the process ended. Config key `headlessWaitMinutes` (default 30) caps the wait; the SDK option `waitForTasks` turns it on or off.
+- `TaskManager.continueRefusal(id)`, `TaskManager.markRead(id)` and the `read` event for SDK hosts.
+
 ### Changed
 
+- Token counts no longer add up cache reads. Each model call reads the whole cached prefix again, so long tasks showed many times the tokens they used. Cache reads are shown apart (`+50k cached`); cost was correct before and is unchanged.
+- The wrap-up request at the turn limit is sent only after a turn with tool calls, and turns that failed or were aborted do not count toward the limit. A result that was asked to wrap up says so.
+- A failed task is reported at once, without the batch window.
+- A result with an open question says when the task can no longer be continued, instead of always offering `task_steer`.
 - Agents with a tool allowlist also get `scratchpad_write` and `scratchpad_read`.
 - The main agent's rules are a system prompt section with the same text on every run, and the list of running tasks is no longer part of the prompt. The provider's prompt cache now stays valid between runs, which lowers the main agent's cost and latency.
 - Subagents get everything queued for them (a steer, scratchpad entries, the wrap-up request) with their next model call. Before, each message took one model call.
@@ -32,6 +39,9 @@ All notable changes to pi-offload are documented here. The format follows [Keep 
 
 ### Fixed
 
+- The wrap-up request could arrive during a subagent's final answer, start another turn and replace its report.
+- A result the main agent had read with `task_status` while it waited for the batch window was delivered a second time.
+- Results and reports that were on their way to the main agent when the user pressed Esc were lost: pi's TUI clears queued messages on Esc. They now come with the next run.
 - A task cancelled while its run was starting kept running unseen. The same happened when pi shut down at that moment.
 - A scratchpad entry that arrived during a subagent's final answer caused another turn and replaced the task's result with the reply to the entry.
 - A steer sent while a task saved its changes could reopen the task without its context, lose the work in its worktree or be dropped when a second steer followed.

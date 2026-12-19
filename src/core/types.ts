@@ -56,9 +56,14 @@ export interface TaskSpec {
 }
 
 export interface TaskUsage {
-	/** Prompt tokens, including cache reads and writes. */
+	/** New prompt tokens: uncached input plus cache writes. */
 	input: number;
 	output: number;
+	/**
+	 * Prompt tokens read from the provider's cache, summed over all model calls. Each call reads the
+	 * whole cached prefix again, so this grows much faster than the work done; it is kept apart.
+	 */
+	cacheRead?: number;
 	/** USD, as reported by the provider catalog. */
 	cost: number;
 }
@@ -115,6 +120,10 @@ export interface Task {
 	notesSeen?: number;
 	/** A question the task asked (`ask_question`) that nobody has answered yet. */
 	question?: TaskQuestion;
+	/** The last run was asked to wrap up at its turn limit. */
+	wrappedUp?: boolean;
+	/** When the main agent got the result of the last run (as a message or from `task_status`). */
+	readAt?: number;
 }
 
 export interface TaskQuestion {
@@ -143,7 +152,11 @@ export interface UsageReport {
 
 /** Events a subagent session reports to the manager. */
 export type SubagentEvent =
-	| { type: "turn"; text: string; usage?: UsageReport }
+	/**
+	 * One assistant message. `toolCalls`: tool calls it made (0: a final answer). `failed`: the
+	 * message ended with an error or was aborted; it does not count against the turn limit.
+	 */
+	| { type: "turn"; text: string; usage?: UsageReport; toolCalls?: number; failed?: boolean }
 	| { type: "tool_start"; name: string; summary: string }
 	| { type: "tool_end"; name: string; isError: boolean; text: string }
 	| { type: "retry"; text: string }
