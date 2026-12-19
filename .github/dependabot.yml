@@ -10,6 +10,13 @@ updates:
       dev-tools:
         patterns: ["*"]
         exclude-patterns: ["@earendil-works/*", "typebox"]
+  - package-ecosystem: npm
+    directory: /demo/web
+    schedule:
+      interval: monthly
+    groups:
+      web-demo:
+        patterns: ["*"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
