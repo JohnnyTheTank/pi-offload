@@ -74,16 +74,16 @@ pi's MCP extension reads `mcp.json` from `getAgentDir()`, the directory in `PI_C
 
 ## TaskManager
 
-| Member                                      | Description                                                                                                          |
-| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `start(spec)`                               | Starts a task, or queues it, and returns it. The extension's `delegate` tool uses this.                              |
-| `get(id)`, `list()`, `active()`             | Tasks by id (`t3` or `3`), all tasks, queued and running tasks.                                                      |
-| `transcript(id)`                            | What the subagent did: prompts, steers, assistant text, tool calls and results. Loaded from disk for restored tasks. |
-| `steer(id, message, by?)`                   | Running: inject before the next step. Queued: add to the prompt. Otherwise: continue the task.                       |
-| `cancel(id, by?)`, `cancelAll(by?)`         | Abort running or queued tasks.                                                                                       |
-| `canContinue(id)`                           | Whether `steer` can continue a finished task (its session is loaded or saved).                                       |
-| `idle()`                                    | Resolves when nothing is queued or running.                                                                          |
-| `configure({ maxConcurrent, maxRetained })` | Change limits at runtime.                                                                                            |
+| Member                                      | Description                                                                                                                                                       |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `start(spec)`                               | Starts a task, or queues it, and returns it. The extension's `delegate` tool uses this.                                                                           |
+| `get(id)`, `list()`, `active()`             | Tasks by id (`t3` or `3`), all tasks, queued and running tasks.                                                                                                   |
+| `transcript(id)`                            | What the subagent did: prompts, steers, assistant text, tool calls and results. Loaded from disk for restored tasks.                                              |
+| `steer(id, message, by?)`                   | Running: inject before the next step. Queued: add to the prompt. Otherwise: continue the task.                                                                    |
+| `cancel(id, by?)`, `cancelAll(by?)`         | Abort running or queued tasks.                                                                                                                                    |
+| `canContinue(id)`                           | Whether `steer` can continue a finished task (its session is loaded or saved).                                                                                    |
+| `idle()`                                    | Resolves when nothing is queued or running.                                                                                                                       |
+| `configure({ maxConcurrent, maxRetained })` | Change limits at runtime.                                                                                                                                         |
 | `shutdown()`                                | Lets tasks that just ended save their state (worktree commit, `finished`), then aborts the rest, disposes all sessions, releases worktrees and forgets all tasks. |
 
 `by` is `"user"` (default) or `"agent"`. A `"user"` steer leaves a note for the main agent, and a task cancelled by `"user"` is reported without starting a main-agent turn.
