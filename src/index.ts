@@ -36,6 +36,7 @@ export {
 	formatTaskList,
 	formatTokens,
 	notesDigest,
+	type ResultMessageOptions,
 	resultMessage,
 	taskDetail,
 	taskLine,

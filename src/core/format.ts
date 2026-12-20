@@ -102,20 +102,37 @@ export function formatTaskList(tasks: readonly Readonly<Task>[]): string {
 	return tasks.map((t) => taskLine(t, now)).join("\n");
 }
 
+/** How the result message is worded. */
+export interface ResultMessageOptions {
+	/**
+	 * pi exits right after this run (print and json mode): the worktree is removed then and the
+	 * task is gone, so `/offload apply` is not offered and the git commands are.
+	 */
+	endsWithRun?: boolean;
+}
+
 /** Summary of a worktree branch for result messages. */
-export function worktreeSummary(task: Readonly<Task>): string | undefined {
+export function worktreeSummary(task: Readonly<Task>, options: ResultMessageOptions = {}): string | undefined {
 	const wt = task.worktree;
 	if (!wt) return undefined;
-	if (!wt.commits) {
-		return `Worktree: no changes on branch \`${wt.branch}\`. The branch is deleted when the task is cleaned up.`;
-	}
+	const end = options.endsWithRun ? "when pi exits" : "when the task is cleaned up";
+	if (!wt.commits) return `Worktree: no changes on branch \`${wt.branch}\`. The branch is deleted ${end}.`;
 	const stat = wt.diffstat ? `\n${wt.diffstat.trim()}` : "";
-	const where = wt.removed ? "" : ` The checkout stays at ${wt.path} until the task is cleaned up.`;
+	const where = wt.removed
+		? ""
+		: options.endsWithRun
+			? ` The checkout at ${wt.path} is removed when pi exits; the branch keeps the changes.`
+			: ` The checkout stays at ${wt.path} until the task is cleaned up.`;
 	const base = wt.base.slice(0, 10);
+	const patch = `\`git diff ${base} ${wt.branch} | git apply\``;
 	if (wt.snapshot) {
-		return `Worktree: ${wt.commits} commit(s) on branch \`${wt.branch}\`, started from a snapshot of the uncommitted changes in the checkout (${base}). Review with \`git diff ${base} ${wt.branch}\`. To bring the changes into the checkout, the user runs \`/offload apply ${task.id}\`, or \`git diff ${base} ${wt.branch} | git apply\`. Do not merge the branch: that would commit the snapshot too.${where}${stat}`;
+		const bring = options.endsWithRun
+			? `apply them with ${patch}`
+			: `the user runs \`/offload apply ${task.id}\`, or ${patch}`;
+		return `Worktree: ${wt.commits} commit(s) on branch \`${wt.branch}\`, started from a snapshot of the uncommitted changes in the checkout (${base}). Review with \`git diff ${base} ${wt.branch}\`. To bring the changes into the checkout, ${bring}. Do not merge the branch: that would commit the snapshot too.${where}${stat}`;
 	}
-	return `Worktree: ${wt.commits} commit(s) on branch \`${wt.branch}\` (based on ${base}). Review with \`git diff ${base}...${wt.branch}\`, merge with \`git merge ${wt.branch}\`, or apply the changes without a commit with \`/offload apply ${task.id}\`.${where}${stat}`;
+	const apply = options.endsWithRun ? patch : `\`/offload apply ${task.id}\``;
+	return `Worktree: ${wt.commits} commit(s) on branch \`${wt.branch}\` (based on ${base}). Review with \`git diff ${base}...${wt.branch}\`, merge with \`git merge ${wt.branch}\`, or apply the changes without a commit with ${apply}.${where}${stat}`;
 }
 
 /**
@@ -123,7 +140,12 @@ export function worktreeSummary(task: Readonly<Task>): string | undefined {
  * message would not continue the task (see `TaskManager.continueRefusal`); undefined if it would.
  * The notes state facts only: told what to do next, models tend to poll or start the task again.
  */
-export function resultMessage(task: Readonly<Task>, resultMax: number, continueRefusal?: string): string {
+export function resultMessage(
+	task: Readonly<Task>,
+	resultMax: number,
+	continueRefusal?: string,
+	options: ResultMessageOptions = {},
+): string {
 	const facts = [`${task.turns} turns`, `${task.toolCalls} tool calls`];
 	if (task.toolErrors) facts.push(`${task.toolErrors} failed without a later success`);
 	if (task.usage.cost) facts.push(formatCost(task.usage.cost));
@@ -147,7 +169,7 @@ export function resultMessage(task: Readonly<Task>, resultMax: number, continueR
 		);
 	}
 	if (task.verify && task.status === "done") body.push(verifyLine(task.verify));
-	const wt = worktreeSummary(task);
+	const wt = worktreeSummary(task, options);
 	if (wt) body.push(wt);
 	if (task.resultText) body.push("", truncate(task.resultText, resultMax));
 	else if (task.status === "done") body.push("(The subagent gave no final text.)");

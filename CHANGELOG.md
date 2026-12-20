@@ -56,6 +56,7 @@ All notable changes to pi-offload are documented here. The format follows [Keep 
 
 ### Fixed
 
+- In `pi -p` and json mode, the result of a worktree task no longer says the checkout stays until the task is cleaned up, and no longer offers `/offload apply`: pi exits with the run and removes the worktree. It says so and gives the `git diff … | git apply` command instead; the branch keeps the changes.
 - The wrap-up request could arrive during a subagent's final answer, start another turn and replace its report.
 - A result the main agent had read with `task_status` while it waited for the batch window was delivered a second time.
 - Results and reports that were on their way to the main agent when the user pressed Esc were lost: pi's TUI clears queued messages on Esc. They now come with the next run.

@@ -425,7 +425,9 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 		) => {
 			const content = batch
 				.map((t) =>
-					resultMessage(t, max, t.question || t.status === "interrupted" ? tasks.continueRefusal(t.id) : undefined),
+					resultMessage(t, max, t.question || t.status === "interrupted" ? tasks.continueRefusal(t.id) : undefined, {
+						endsWithRun,
+					}),
 				)
 				.join("\n\n---\n\n");
 			const details: ResultDetails = { tasks: batch.map((t) => ({ id: t.id, title: t.title, status: t.status })) };
@@ -508,6 +510,8 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 		};
 		/** In pi's print and json mode: the end of the main run waits for the tasks. */
 		let waitForTasks = false;
+		/** pi's print and json mode: the process, and with it every worktree, ends with the run. */
+		let endsWithRun = false;
 		/** The session is ending: nothing may start a turn any more. */
 		let closing = false;
 		const flush = () => {
@@ -781,7 +785,8 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 			held = false;
 			inFlight = [];
 			lost = [];
-			waitForTasks = options.waitForTasks ?? ((ctx.mode === "print" || ctx.mode === "json") && cliPrintMode());
+			endsWithRun = (ctx.mode === "print" || ctx.mode === "json") && cliPrintMode();
+			waitForTasks = options.waitForTasks ?? endsWithRun;
 			if (config().scratchpad === "off") {
 				const off = new Set<string>(SCRATCHPAD_TOOLS);
 				const active = pi.getActiveTools();

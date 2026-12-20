@@ -113,4 +113,25 @@ describe("worktree summary", () => {
 			"checkout stays",
 		);
 	});
+
+	it("does not promise a checkout or /offload apply when pi exits with the run", () => {
+		const wt = { repoRoot: "/r", path: "/wt/t1", branch: "offload/t1-x", base: "0123456789abcdef" };
+		const exits = { endsWithRun: true };
+		expect(resultMessage(task({ worktree: { ...wt, commits: 0 } }), 100, undefined, exits)).toContain(
+			"The branch is deleted when pi exits.",
+		);
+		const done = resultMessage(task({ worktree: { ...wt, commits: 1 } }), 100, undefined, exits);
+		expect(done).toContain("The checkout at /wt/t1 is removed when pi exits; the branch keeps the changes.");
+		expect(done).toContain("`git diff 0123456789 offload/t1-x | git apply`");
+		expect(done).not.toContain("/offload apply");
+		expect(done).not.toContain("checkout stays");
+		const snap = resultMessage(task({ worktree: { ...wt, commits: 1, snapshot: true } }), 100, undefined, exits);
+		expect(snap).toContain(
+			"To bring the changes into the checkout, apply them with `git diff 0123456789 offload/t1-x | git apply`.",
+		);
+		expect(snap).not.toContain("/offload apply");
+		expect(resultMessage(task({ worktree: { ...wt, commits: 1, snapshot: true } }), 100)).toContain(
+			"the user runs `/offload apply t1`",
+		);
+	});
 });
