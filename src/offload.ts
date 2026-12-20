@@ -102,6 +102,15 @@ export interface Offload {
 	tasks: TaskManager;
 	/** The scratchpad the subagents, the main agent and the user share. */
 	scratchpad: Scratchpad;
+	/** The effective settings and where each value came from, as `/offload config` shows them. */
+	config(): LoadedConfig;
+	/** The agents `delegate` can use, as `/offload agents` lists them. */
+	agents(): AgentCatalog;
+	/**
+	 * The `/offload doctor` report as text. Needs a bound session (after `session_start`);
+	 * rejects before that.
+	 */
+	doctor(): Promise<string>;
 }
 
 /** Events emitted on `pi.events` (payloads are snapshots). */
@@ -130,6 +139,9 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 	const pad = new Scratchpad();
 	// Assigned below; the subagent factory only runs once the manager exists.
 	let tasks!: TaskManager;
+	/** The bound main session's context and its doctor report, set on `session_start`. */
+	let boundCtx: ExtensionContext | undefined;
+	let runDoctor: (() => Promise<string>) | undefined;
 
 	const cli = cliCapabilityFlags();
 	/** Per task: ends its running `watch`, so a message reaches it now and not when the wait is over. */
@@ -759,6 +771,8 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 				stallIdleMs: config().stallIdleMinutes * 60_000,
 			});
 			parentUi = ctx.hasUI ? ctx.ui : undefined;
+			boundCtx = ctx;
+			runDoctor = () => doctor(ctx);
 			sessionDir = config().persistSessions ? sessionDirFor(agentDir, ctx.sessionManager.getSessionId()) : undefined;
 
 			// Tasks and scratchpad entries of this session from before a reload or restart.
@@ -880,7 +894,15 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 		});
 	};
 
-	return { extension, tasks, scratchpad: pad };
+	return {
+		extension,
+		tasks,
+		scratchpad: pad,
+		config: () => loaded,
+		agents: () => agents,
+		doctor: () =>
+			runDoctor && boundCtx ? runDoctor() : Promise.reject(new Error("pi-offload is not bound to a session yet")),
+	};
 }
 
 function initialConfig(options: OffloadOptions, agentDir: string): LoadedConfig {

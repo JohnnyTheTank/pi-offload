@@ -13,6 +13,8 @@ export {
 	type AgentDefinition,
 	BUILTIN_AGENTS,
 	discoverAgents,
+	findAgent,
+	formatAgentList,
 	parseAgentFile,
 } from "./core/agents.ts";
 export {
@@ -86,7 +88,14 @@ export {
 	watchCommand,
 	watchFile,
 } from "./core/watch.ts";
-export { createGitWorkspace, type GitWorkspaceOptions } from "./core/worktree.ts";
+export {
+	applyWorktree,
+	createGitWorkspace,
+	type GitWorkspaceOptions,
+	listOffloadWorktrees,
+	type OffloadWorktree,
+} from "./core/worktree.ts";
+export { configReport, type DoctorInput, doctorReport } from "./extension/doctor.ts";
 export {
 	SCRATCHPAD_TOOLS,
 	type ScratchpadExtensionOptions,

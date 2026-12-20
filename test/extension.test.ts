@@ -665,6 +665,17 @@ describe("pi-offload extension", () => {
 		expect(git(repo, "status", "--porcelain")).toBe("?? b.txt");
 	});
 
+	it("gives SDK hosts the config, the agents and the doctor report as data", async () => {
+		expect(offload.config().config.resultMaxChars).toBe(2000);
+		expect(offload.config().sources.resultMaxChars).toBe("options");
+		expect(offload.agents().agents.map((a) => a.name)).toContain("scout");
+		const report = await offload.doctor();
+		expect(report).toContain("pi-offload doctor");
+		expect(report).toContain("default subagent model: faux/brain");
+		const unbound = createOffload({ agentDir, configFiles: false });
+		await expect(unbound.doctor()).rejects.toThrow("not bound");
+	});
+
 	it("runs the slash commands", async () => {
 		const log = vi.spyOn(console, "log").mockImplementation(() => {});
 		try {

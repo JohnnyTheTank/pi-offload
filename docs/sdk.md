@@ -1,10 +1,15 @@
 # Using pi-offload in an SDK host
 
-pi-offload is a regular pi extension, so it works in any program that runs pi sessions through the SDK. `createOffload()` returns three things:
+pi-offload is a regular pi extension, so it works in any program that runs pi sessions through the SDK. `createOffload()` returns:
 
 - `extension`: the extension factory for `DefaultResourceLoader({ extensionFactories })`.
 - `tasks`: a `TaskManager` you can use directly. It has no UI and works without an LLM in between.
 - `scratchpad`: the [scratchpad](scratchpad.md) the subagents, the main agent and the user share. `write(author, { text, topic?, to? })`, `read({ topic?, since?, limit? })`, `unread(reader)`, and an `entry` event with the entry and the tasks it reached.
+- `config()`: the effective settings and where each value came from (what `/offload config` shows).
+- `agents()`: the agents `delegate` can use, with diagnostics (what `/offload agents` lists).
+- `doctor()`: the `/offload doctor` report as text, once the session is bound.
+
+The public API also exports `applyWorktree` (what `/offload apply` does), `listOffloadWorktrees`, `findAgent`, `formatAgentList`, `doctorReport` and `configReport`, so a host can offer the same actions in its own UI.
 
 ```ts
 import { createAgentSession, DefaultResourceLoader, getAgentDir } from "@earendil-works/pi-coding-agent";
