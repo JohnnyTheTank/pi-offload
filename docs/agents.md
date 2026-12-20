@@ -51,12 +51,13 @@ A pi package lists its agent files or directories in `package.json`:
 ```json
 {
 	"pi": {
+		"extensions": [],
 		"subagents": { "agents": ["./agents"] }
 	}
 }
 ```
 
-pi-offload reads this from the packages pi has installed (`pi install`), not from `node_modules`. Paths must stay inside the package. The same key (and the older top-level `"pi-subagents": { "agents": [...] }`) is read by other pi subagent extensions, so one package can serve all of them.
+pi-offload reads this from the packages pi has installed (`pi install`), not from `node_modules`. Paths must stay inside the package. A package that ships only agents needs the empty `extensions` list; without it pi tries to load the package itself as an extension. The same key (and the older top-level `"pi-subagents": { "agents": [...] }`) is read by other pi subagent extensions, so one package can serve all of them.
 
 ### Fields
 
