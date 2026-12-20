@@ -43,6 +43,7 @@
 		"docs/*.md",
 		"schema",
 		"skills",
+		"prompts",
 		"CHANGELOG.md",
 		"README.md",
 		"LICENSE"
@@ -53,6 +54,9 @@
 		],
 		"skills": [
 			"./skills"
+		],
+		"prompts": [
+			"./prompts"
 		],
 		"image": "https://raw.githubusercontent.com/JohnnyTheTank/pi-offload/main/docs/assets/task-browser.png"
 	},
