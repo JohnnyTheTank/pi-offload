@@ -626,6 +626,17 @@ describe("pi-offload extension", () => {
 		const branch = offload.tasks.get("t1")!.worktree!.branch;
 		expect(git(repo, "show", `${branch}:b.txt`)).toBe("b");
 		expect(fs.existsSync(path.join(repo, "b.txt"))).toBe(false);
+		expect(results().join()).toContain("/offload apply t1");
+
+		const log = vi.spyOn(console, "log").mockImplementation(() => {});
+		try {
+			await main.prompt("/offload apply t1");
+			expect(log.mock.calls.map((c) => String(c[0])).join("\n")).toContain("Applied the changes of t1");
+		} finally {
+			log.mockRestore();
+		}
+		expect(fs.readFileSync(path.join(repo, "b.txt"), "utf8").trim()).toBe("b");
+		expect(git(repo, "status", "--porcelain")).toBe("?? b.txt");
 	});
 
 	it("runs the slash commands", async () => {

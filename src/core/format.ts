@@ -111,7 +111,11 @@ export function worktreeSummary(task: Readonly<Task>): string | undefined {
 	}
 	const stat = wt.diffstat ? `\n${wt.diffstat.trim()}` : "";
 	const where = wt.removed ? "" : ` The checkout stays at ${wt.path} until the task is cleaned up.`;
-	return `Worktree: ${wt.commits} commit(s) on branch \`${wt.branch}\` (based on ${wt.base.slice(0, 10)}). Review with \`git diff ${wt.base.slice(0, 10)}...${wt.branch}\`, merge with \`git merge ${wt.branch}\`.${where}${stat}`;
+	const base = wt.base.slice(0, 10);
+	if (wt.snapshot) {
+		return `Worktree: ${wt.commits} commit(s) on branch \`${wt.branch}\`, started from a snapshot of the uncommitted changes in the checkout (${base}). Review with \`git diff ${base} ${wt.branch}\`. To bring the changes into the checkout, the user runs \`/offload apply ${task.id}\`, or \`git diff ${base} ${wt.branch} | git apply\`. Do not merge the branch: that would commit the snapshot too.${where}${stat}`;
+	}
+	return `Worktree: ${wt.commits} commit(s) on branch \`${wt.branch}\` (based on ${base}). Review with \`git diff ${base}...${wt.branch}\`, merge with \`git merge ${wt.branch}\`, or apply the changes without a commit with \`/offload apply ${task.id}\`.${where}${stat}`;
 }
 
 /**

@@ -6,6 +6,7 @@ import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-c
 import { formatNote, formatTaskList, oneLine, taskDetail } from "../core/format.ts";
 import type { Scratchpad } from "../core/scratchpad.ts";
 import { isActive, type TaskManager } from "../core/task-manager.ts";
+import { applyWorktree } from "../core/worktree.ts";
 import { transcriptTail } from "./tools.ts";
 
 export interface CommandDeps {
@@ -121,14 +122,18 @@ export function registerCommands(pi: ExtensionAPI, deps: CommandDeps): void {
 		},
 	});
 
-	const sub = ["doctor", "config", "agents", "log"];
+	const sub = ["doctor", "config", "agents", "log", "apply"];
+	const usage = "Usage: /offload doctor | config | agents | log <id> [n] | apply <id>";
 	pi.registerCommand("offload", {
-		description: "pi-offload: /offload doctor | config | agents | log <id> [n]",
+		description: "pi-offload: /offload doctor | config | agents | log <id> [n] | apply <id>",
 		getArgumentCompletions: (prefix) => {
 			const p = prefix.trimStart();
-			if (p.startsWith("log ")) {
-				const rest = p.slice(4);
-				return (idCompletions("all")(rest) ?? []).map((i) => ({ ...i, value: `log ${i.value}` }));
+			for (const withId of ["log", "apply"]) {
+				if (!p.startsWith(`${withId} `)) continue;
+				const rest = p.slice(withId.length + 1);
+				return (idCompletions("all")(rest) ?? [])
+					.filter((i) => withId === "log" || tasks.get(i.value)?.worktree)
+					.map((i) => ({ ...i, value: `${withId} ${i.value}` }));
 			}
 			if (sub.includes(p.trim())) return null;
 			const hits = sub.filter((s) => s.startsWith(p)).map((s) => ({ value: s, label: s }));
@@ -148,8 +153,25 @@ export function registerCommands(pi: ExtensionAPI, deps: CommandDeps): void {
 					if (!task) return show(ctx, "Usage: /offload log <id> [entries]", "warning");
 					return show(ctx, transcriptTail(tasks.transcript(task.id), Number(n) || 30) || "(empty)");
 				}
+				case "apply": {
+					const task = id ? tasks.get(id) : undefined;
+					if (!task) return show(ctx, "Usage: /offload apply <id>", "warning");
+					if (!task.worktree)
+						return show(ctx, `${task.id} did not run in a worktree: its changes are already here`, "warning");
+					if (isActive(task.status))
+						return show(ctx, `${task.id} is still ${task.status}; apply it when it is done`, "warning");
+					try {
+						const { files } = await applyWorktree(task.worktree);
+						return show(
+							ctx,
+							`Applied the changes of ${task.id} to ${task.worktree.repoRoot} (not committed, not staged):\n${files.map((f) => `  ${f}`).join("\n")}`,
+						);
+					} catch (err) {
+						return show(ctx, (err as Error).message, "error");
+					}
+				}
 				default:
-					return show(ctx, "Usage: /offload doctor | config | agents | log <id> [n]", "warning");
+					return show(ctx, usage, "warning");
 			}
 		},
 	});

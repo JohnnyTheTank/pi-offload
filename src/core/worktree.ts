@@ -2,11 +2,12 @@
  * Git worktree isolation: each isolated task works in its own worktree on its own branch, so
  * parallel writers cannot collide. Changes are committed to the branch when a run ends; the
  * worktree directory is removed when the session is released, the branch only if it has no commits.
+ * A checkout with uncommitted changes is snapshotted first, so the task starts from what the user sees.
  */
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { Task, WorkspaceProvider, WorktreeInfo } from "./types.ts";
@@ -37,10 +38,66 @@ export function git(cwd: string, args: string[], env?: NodeJS.ProcessEnv): Promi
 	});
 }
 
-async function gitOk(cwd: string, args: string[]): Promise<string> {
-	const r = await git(cwd, args);
+async function gitOk(cwd: string, args: string[], env?: NodeJS.ProcessEnv): Promise<string> {
+	const r = await git(cwd, args, env);
 	if (r.code !== 0) throw new WorktreeError(`git ${args.join(" ")} failed: ${r.stderr.trim() || `exit ${r.code}`}`);
 	return r.stdout.trim();
+}
+
+/** Without a configured identity, git refuses to commit; pi-offload's commits use its own then. */
+const FALLBACK_IDENTITY = ["-c", "user.name=pi-offload", "-c", "user.email=pi-offload@localhost"];
+
+/**
+ * A commit on top of HEAD with the checkout's uncommitted changes, untracked files included and
+ * ignored files left out, or undefined for a clean checkout. It is built in a temporary index (a copy
+ * of the real one, for its file stat cache), so the user's index, stash and branch stay untouched.
+ */
+export async function snapshotCommit(repoRoot: string, label: string): Promise<string | undefined> {
+	const status = await git(repoRoot, ["status", "--porcelain", "--untracked-files=all"]);
+	if (status.code !== 0 || !status.stdout.trim()) return undefined;
+	const dir = await mkdtemp(path.join(os.tmpdir(), "pi-offload-index-"));
+	try {
+		const tmpIndex = path.join(dir, "index");
+		const realIndex = path.resolve(repoRoot, await gitOk(repoRoot, ["rev-parse", "--git-path", "index"]));
+		if (existsSync(realIndex)) await copyFile(realIndex, tmpIndex);
+		const env = { GIT_INDEX_FILE: tmpIndex };
+		await gitOk(repoRoot, ["add", "-A"], env);
+		const tree = await gitOk(repoRoot, ["write-tree"], env);
+		const args = ["commit-tree", tree, "-p", "HEAD", "-m", `offload snapshot: uncommitted changes for ${label}`];
+		let r = await git(repoRoot, args);
+		if (r.code !== 0 && /user\.(name|email)|identity/i.test(r.stderr))
+			r = await git(repoRoot, [...FALLBACK_IDENTITY, ...args]);
+		if (r.code !== 0) throw new WorktreeError(`snapshot of uncommitted changes failed: ${r.stderr.trim()}`);
+		return r.stdout.trim();
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+}
+
+/**
+ * Applies a task's changes (its branch against its base) to the files of the main checkout. Only the
+ * working tree changes: no commit, no index, no merge. All or nothing: if a change does not fit,
+ * nothing is written and the error says how to apply it with conflict markers instead.
+ */
+export async function applyWorktree(info: WorktreeInfo): Promise<{ files: string[] }> {
+	const names = await gitOk(info.repoRoot, ["diff", "--name-only", info.base, info.branch]);
+	const files = names ? names.split("\n") : [];
+	if (!files.length) throw new WorktreeError(`Branch ${info.branch} has no changes against its base`);
+	const dir = await mkdtemp(path.join(os.tmpdir(), "pi-offload-apply-"));
+	try {
+		const patch = path.join(dir, "task.patch");
+		await gitOk(info.repoRoot, ["diff", "--binary", `--output=${patch}`, info.base, info.branch]);
+		const r = await git(info.repoRoot, ["apply", "--whitespace=nowarn", patch]);
+		if (r.code !== 0) {
+			throw new WorktreeError(
+				`The changes do not apply cleanly, so nothing was changed:\n${r.stderr.trim()}\n` +
+					`To apply them with conflict markers (this also stages them): git diff ${info.base.slice(0, 10)} ${info.branch} | git apply --3way`,
+			);
+		}
+		return { files };
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
 }
 
 export function slugify(text: string, max = 30): string {
@@ -79,7 +136,7 @@ export function createGitWorkspace(options: GitWorkspaceOptions = {}): Workspace
 		let r = await git(info.path, args);
 		if (r.code !== 0 && /user\.(name|email)|identity/i.test(r.stderr)) {
 			// No git identity configured: commit as pi-offload rather than lose the work.
-			r = await git(info.path, ["-c", "user.name=pi-offload", "-c", "user.email=pi-offload@localhost", ...args]);
+			r = await git(info.path, [...FALLBACK_IDENTITY, ...args]);
 		}
 		if (r.code !== 0) throw new WorktreeError(`commit in ${info.path} failed for ${task.id}: ${r.stderr.trim()}`);
 	};
@@ -112,7 +169,9 @@ export function createGitWorkspace(options: GitWorkspaceOptions = {}): Workspace
 			}
 			const head = await git(repoRoot, ["rev-parse", "HEAD"]);
 			if (head.code !== 0) throw new WorktreeError("Worktree isolation needs at least one commit in the repository");
-			const base = existing?.base ?? head.stdout.trim();
+			// A new worktree starts from what the user sees, uncommitted changes included.
+			const snapshot = existing ? undefined : await snapshotCommit(repoRoot, task.id);
+			const base = existing?.base ?? snapshot ?? head.stdout.trim();
 			const branch =
 				existing?.branch ?? `${BRANCH_PREFIX}${task.id}-${slugify(task.title)}-${randomBytes(2).toString("hex")}`;
 			const root = worktreeRoot(repoRoot, options.baseDir);
@@ -124,6 +183,7 @@ export function createGitWorkspace(options: GitWorkspaceOptions = {}): Workspace
 			if (branchExists) await gitOk(repoRoot, ["worktree", "add", "-q", wtPath, branch]);
 			else await gitOk(repoRoot, ["worktree", "add", "-q", "-b", branch, wtPath, base]);
 			const info: WorktreeInfo = { repoRoot, path: wtPath, branch, base, commits: existing?.commits ?? 0 };
+			if (snapshot || existing?.snapshot) info.snapshot = true;
 			return { cwd: path.join(wtPath, rel), info };
 		},
 
