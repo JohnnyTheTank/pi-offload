@@ -6,6 +6,7 @@ All notable changes to pi-offload are documented here. The format follows [Keep 
 
 ### Added
 
+- Prompt template `/review-loop <change>`: a `worker` makes the change, a `reviewer` reviews it, and P0 or P1 findings go back to the same worker, for at most three rounds.
 - `/offload apply <id>` brings a worktree task's changes into your checkout as uncommitted changes: no merge commit, nothing staged, and nothing changed if part of the diff does not fit.
 - Verify gate: `delegate({ verify: "npm test" })` or `verify:` in an agent file. pi-offload runs the command in the task's directory when the subagent is done. A failure goes back to the subagent to fix (config key `verifyRetries`, default 1), and the result reports the outcome with the end of the output.
 - Shared scratchpad. Subagents post notes for each other with `scratchpad_write` and read them with `scratchpad_read`. Running subagents receive new entries before their next model call; tasks that start later see unread entries when they begin; finished tasks are not woken. The main agent sees new entries at the start of its next turn and can write too. Entries survive `/reload` and restarts. See [docs/scratchpad.md](docs/scratchpad.md).

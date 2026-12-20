@@ -13,6 +13,8 @@ An agent is a preset for subagents: a description the main agent reads, plus an 
 
 A file with the same name overrides a built-in agent.
 
+The prompt template `/review-loop <change>`, shipped with pi-offload, runs `worker` and `reviewer` in a loop: the worker makes the change (with a `verify` command if the project has a quick check), a reviewer reviews the uncommitted diff, and P0 or P1 findings go back to the same worker with `task_steer`. It stops when the reviewer says "Merge verdict: OK", or after three rounds.
+
 ## Your own agents
 
 Agents are markdown files with YAML frontmatter. The body is the agent's system prompt.

@@ -138,7 +138,7 @@ max_turns: 40
 You write documentation for developers. Match the existing style of the docs folder.
 ```
 
-The main agent sees the list of agents and picks one with `delegate({ agent: "docs-writer", … })`. The fields and precedence rules are in [docs/agents.md](docs/agents.md).
+The main agent sees the list of agents and picks one with `delegate({ agent: "docs-writer", … })`. The prompt template `/review-loop <change>` puts `worker` and `reviewer` together: the worker makes the change, a reviewer checks it, and P0 or P1 findings go back to the same worker, for at most three rounds. The fields and precedence rules are in [docs/agents.md](docs/agents.md).
 
 ## Models
 
