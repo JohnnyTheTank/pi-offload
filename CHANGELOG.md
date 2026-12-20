@@ -6,6 +6,7 @@ All notable changes to pi-offload are documented here. The format follows [Keep 
 
 ### Added
 
+- `/offload apply <id>` brings a worktree task's changes into your checkout as uncommitted changes: no merge commit, nothing staged, and nothing changed if part of the diff does not fit.
 - Verify gate: `delegate({ verify: "npm test" })` or `verify:` in an agent file. pi-offload runs the command in the task's directory when the subagent is done. A failure goes back to the subagent to fix (config key `verifyRetries`, default 1), and the result reports the outcome with the end of the output.
 - Shared scratchpad. Subagents post notes for each other with `scratchpad_write` and read them with `scratchpad_read`. Running subagents receive new entries before their next model call; tasks that start later see unread entries when they begin; finished tasks are not woken. The main agent sees new entries at the start of its next turn and can write too. Entries survive `/reload` and restarts. See [docs/scratchpad.md](docs/scratchpad.md).
 - `/scratchpad [text]` shows the scratchpad or posts a note to all running tasks. In the task browser, <kbd>n</kbd> opens the scratchpad and <kbd>w</kbd> writes an entry. Received entries show in a task's transcript.
@@ -37,6 +38,7 @@ All notable changes to pi-offload are documented here. The format follows [Keep 
 - Token counts no longer add up cache reads. Each model call reads the whole cached prefix again, so long tasks showed many times the tokens they used. Cache reads are shown apart (`+50k cached`); cost was correct before and is unchanged.
 - The wrap-up request at the turn limit is sent only after a turn with tool calls, and turns that failed or were aborted do not count toward the limit. A result that was asked to wrap up says so.
 - A failed task is reported at once, without the batch window.
+- Worktree tasks start from your checkout as it is: uncommitted and new files are in a snapshot commit on top of `HEAD`, built in a temporary index, so your index, stash and branch stay untouched. The result message says to apply such a task's changes instead of merging, which would commit the snapshot too.
 - `timeoutMinutes` counts working time: the clock stops while a task waits in `watch`. At the limit the subagent is asked to wrap up instead of being aborted at once, and a run that keeps working is stopped as `interrupted`, so it can be continued.
 - When more sessions are loaded than `maxRetained`, those whose results the main agent has read are released first. Tasks with an open question or an unread result stay loaded longer.
 - A result with an open question says when the task can no longer be continued, instead of always offering `task_steer`.

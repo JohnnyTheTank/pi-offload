@@ -82,6 +82,12 @@ export interface WorktreeInfo {
 	branch: string;
 	/** Commit the branch started from. */
 	base: string;
+	/**
+	 * `base` is a snapshot of uncommitted changes in the checkout (on top of its HEAD), so the task saw
+	 * them. Bring the task's work back with a diff against `base`, not a merge, which would commit the
+	 * snapshot too.
+	 */
+	snapshot?: boolean;
 	/** The worktree directory was removed (the branch may still exist). */
 	removed?: boolean;
 	/** Commits on the branch beyond `base`, as of the last check. */

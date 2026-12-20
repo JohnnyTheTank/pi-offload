@@ -75,12 +75,13 @@ The main agent calls `delegate`, says that task `t1` started, and ends its turn.
 
 ## Controlling tasks
 
-| Through the main agent       | Directly (no LLM; works while the agent is busy) | In the task browser                         |
-| ---------------------------- | ------------------------------------------------ | ------------------------------------------- |
-| `task_status` list or detail | `/tasks [id]`, `/offload log <id> [n]`           | <kbd>Enter</kbd> opens a task               |
-| `task_steer` redirect        | `/steer <id> <message>`                          | <kbd>s</kbd> steer or continue              |
-| `task_cancel`                | `/cancel <id\|all>`                              | <kbd>c</kbd> twice cancels                  |
-| `scratchpad_write` for all   | `/scratchpad [text]`                             | <kbd>n</kbd> scratchpad, <kbd>w</kbd> write |
+| Through the main agent       | Directly (no LLM; works while the agent is busy)                     | In the task browser                         |
+| ---------------------------- | -------------------------------------------------------------------- | ------------------------------------------- |
+| `task_status` list or detail | `/tasks [id]`, `/offload log <id> [n]`                               | <kbd>Enter</kbd> opens a task               |
+| `task_steer` redirect        | `/steer <id> <message>`                                              | <kbd>s</kbd> steer or continue              |
+|                              | `/offload apply <id>` (a worktree task's changes into your checkout) |                                             |
+| `task_cancel`                | `/cancel <id\|all>`                                                  | <kbd>c</kbd> twice cancels                  |
+| `scratchpad_write` for all   | `/scratchpad [text]`                                                 | <kbd>n</kbd> scratchpad, <kbd>w</kbd> write |
 
 What a steer does depends on the task's state:
 
