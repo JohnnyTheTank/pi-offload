@@ -673,6 +673,39 @@ describe("TaskManager", () => {
 		expect(releases).toEqual(["offload/t1-a"]);
 	});
 
+	it("saved waits until a task that says done has committed its worktree", async () => {
+		let commit!: () => void;
+		const committed = new Promise<void>((resolve) => {
+			commit = resolve;
+		});
+		const info: WorktreeInfo = { repoRoot: "/repo", path: "/wt/t1", branch: "offload/t1-a", base: "abc" };
+		const workspace: WorkspaceProvider = {
+			acquire: async () => ({ cwd: "/wt/t1", info }),
+			afterRun: async (_t, i) => {
+				await committed;
+				return { ...i, commits: 1 };
+			},
+			release: async (i) => ({ ...i, removed: true }),
+		};
+		const { tasks, session } = setup({ workspace });
+		const task = tasks.start(spec("a", { isolation: "worktree" }));
+		(await session("t1")).finish();
+		expect(task.status).toBe("done");
+
+		let saved = false;
+		const waiting = tasks.saved("t1").then(() => {
+			saved = true;
+		});
+		await new Promise((r) => setTimeout(r, 20));
+		expect(saved).toBe(false);
+		commit();
+		await waiting;
+		expect(tasks.get("t1")?.worktree?.commits).toBe(1);
+		await expect(tasks.saved("t1")).resolves.toBeUndefined();
+		await expect(tasks.saved("t9")).resolves.toBeUndefined();
+		await tasks.shutdown();
+	});
+
 	describe("races", () => {
 		const gate = () => {
 			let open!: () => void;

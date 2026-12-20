@@ -6,6 +6,7 @@ All notable changes to pi-offload are documented here. The format follows [Keep 
 
 ### Added
 
+- `tasks.saved(id)` for SDK hosts: resolves once a task that just ended has committed its worktree changes. A task says `done` before that, so a diff or apply right away could find the branch empty.
 - SDK hosts get `offload.config()`, `offload.agents()` and `offload.doctor()`, and the public API exports `applyWorktree`, `listOffloadWorktrees`, `findAgent`, `formatAgentList`, `doctorReport` and `configReport`, so a host's own UI can show the settings, the agents and the doctor report and apply a worktree task.
 - Prompt template `/review-loop <change>`: a `worker` makes the change, a `reviewer` reviews it, and P0 or P1 findings go back to the same worker, for at most three rounds.
 - `/offload apply <id>` brings a worktree task's changes into your checkout as uncommitted changes: no merge commit, nothing staged, and nothing changed if part of the diff does not fit.

@@ -93,6 +93,7 @@ pi's MCP extension reads `mcp.json` from `getAgentDir()`, the directory in `PI_C
 | `continueRefusal(id)`                       | Why `steer` would not continue the task (`"it is still running"`, `"its session was released and not saved"`), or `undefined`.                                    |
 | `markRead(id)`                              | Notes that the main agent has the result of the task's last run. The extension calls it when it delivers a result or `task_status` shows one.                     |
 | `idle()`                                    | Resolves when nothing is queued or running.                                                                                                                       |
+| `saved(id)`                                 | Resolves when a task that just ended has saved its state. Its status says `done` before its worktree changes are committed: wait for this before a diff or apply. |
 | `configure({ maxConcurrent, maxRetained })` | Change limits at runtime.                                                                                                                                         |
 | `shutdown()`                                | Lets tasks that just ended save their state (worktree commit, `finished`), then aborts the rest, disposes all sessions, releases worktrees and forgets all tasks. |
 

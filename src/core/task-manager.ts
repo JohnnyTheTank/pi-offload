@@ -413,6 +413,16 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 		return active;
 	}
 
+	/**
+	 * Wait until a task that just ended has saved its state: its status says `done` at once, but its
+	 * worktree changes are committed after that, before `finished`. Call it before reading the
+	 * branch (diff, apply). Resolves at once for a task that is not finishing, or unknown.
+	 */
+	async saved(id: string): Promise<void> {
+		const entry = this.entries.get(this.get(id)?.id ?? id);
+		while (entry?.finishing) await entry.finishing.catch(() => {});
+	}
+
 	/** Wait until no task is queued or running and all finishing work is done. */
 	async idle(): Promise<void> {
 		while (this.active().length || [...this.entries.values()].some((e) => e.finishing)) {
