@@ -6,6 +6,7 @@ All notable changes to pi-offload are documented here. The format follows [Keep 
 
 ### Added
 
+- Verify gate: `delegate({ verify: "npm test" })` or `verify:` in an agent file. pi-offload runs the command in the task's directory when the subagent is done. A failure goes back to the subagent to fix (config key `verifyRetries`, default 1), and the result reports the outcome with the end of the output.
 - Shared scratchpad. Subagents post notes for each other with `scratchpad_write` and read them with `scratchpad_read`. Running subagents receive new entries before their next model call; tasks that start later see unread entries when they begin; finished tasks are not woken. The main agent sees new entries at the start of its next turn and can write too. Entries survive `/reload` and restarts. See [docs/scratchpad.md](docs/scratchpad.md).
 - `/scratchpad [text]` shows the scratchpad or posts a note to all running tasks. In the task browser, <kbd>n</kbd> opens the scratchpad and <kbd>w</kbd> writes an entry. Received entries show in a task's transcript.
 - Config key `scratchpad`: `"push"` (default), `"pull"` or `"off"`.

@@ -1,5 +1,5 @@
 /** Plain-text formatting of tasks, shared by tools, commands, the widget and SDK hosts. */
-import type { ScratchpadAuthor, ScratchpadEntry, Task, TaskStatus } from "./types.ts";
+import type { ScratchpadAuthor, ScratchpadEntry, Task, TaskStatus, VerifyResult } from "./types.ts";
 
 export function formatDuration(ms: number): string {
 	const s = Math.max(0, Math.round(ms / 1000));
@@ -90,6 +90,7 @@ export function taskDetail(task: Readonly<Task>, resultMax = 4000): string {
 	if (task.steers.length) lines.push(`messages: ${task.steers.map((s) => oneLine(s, 60)).join(" | ")}`);
 	if (task.question) lines.push(`open question (to ${task.question.to.join(", ")}): ${task.question.text}`);
 	if (task.error) lines.push(`error: ${task.error}`);
+	if (task.verify) lines.push(`verify: \`${task.verify.command}\` ${verifyOutcome(task.verify)}`);
 	if (task.resultText) lines.push("", "result:", truncate(task.resultText, resultMax));
 	if (task.resultFile) lines.push(`full result: ${task.resultFile}`);
 	return lines.join("\n");
@@ -141,6 +142,7 @@ export function resultMessage(task: Readonly<Task>, resultMax: number, continueR
 				: "task_steer continues it with its full context.",
 		);
 	}
+	if (task.verify && task.status === "done") body.push(verifyLine(task.verify));
 	const wt = worktreeSummary(task);
 	if (wt) body.push(wt);
 	if (task.resultText) body.push("", truncate(task.resultText, resultMax));
@@ -156,6 +158,36 @@ export function resultMessage(task: Readonly<Task>, resultMax: number, continueR
 		);
 	}
 	return body.join("\n");
+}
+
+/** "passed", "failed (exit 1)", "failed (timed out)", "failed (could not run)". */
+export function verifyOutcome(v: Readonly<VerifyResult>): string {
+	if (v.ok) return "passed";
+	return `failed (${v.timedOut ? "timed out" : v.exitCode === null ? "could not run" : `exit ${v.exitCode}`})`;
+}
+
+/** The check's outcome for the result message: pi-offload ran it, so it is evidence, unlike the report. */
+export function verifyLine(v: Readonly<VerifyResult>): string {
+	const rounds = v.fixRuns ? ` after ${v.fixRuns} fix run${v.fixRuns === 1 ? "" : "s"}` : "";
+	if (v.ok) return `Verify \`${v.command}\` (run by pi-offload): passed${rounds}.`;
+	return [
+		`Verify \`${v.command}\` (run by pi-offload): ${verifyOutcome(v)}${rounds}. Treat the report's claims of passing checks with care.`,
+		"End of its output:",
+		"```",
+		v.tail || "(no output)",
+		"```",
+	].join("\n");
+}
+
+/** Sent to a subagent whose `verify` failed: the run continues to fix it. */
+export function verifyFixMessage(v: Readonly<VerifyResult>): string {
+	return [
+		`pi-offload ran the check \`${v.command}\` after your report, and it ${verifyOutcome(v)}. End of its output:`,
+		"```",
+		v.tail || "(no output)",
+		"```",
+		"Fix the cause, run the check yourself until it passes, then report again.",
+	].join("\n");
 }
 
 /** Who wrote a scratchpad entry, e.g. `t2 "Build the API"`, `main agent` or `user`. */

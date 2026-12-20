@@ -40,6 +40,13 @@ export const ConfigSchema = Type.Object({
 				"Working time per run before the subagent is asked to wrap up; time in watch does not count; 0 = none.",
 		}),
 	),
+	verifyRetries: Type.Optional(
+		Type.Integer({
+			minimum: 0,
+			description:
+				"When a task's verify command fails, continue the task this many times to fix it before reporting; 0 = report at once.",
+		}),
+	),
 	stallToolMinutes: Type.Optional(
 		Type.Number({
 			minimum: 0,
@@ -94,6 +101,7 @@ export const DEFAULT_CONFIG: OffloadConfig = {
 	maxTurns: 200,
 	graceTurns: 3,
 	timeoutMinutes: 0,
+	verifyRetries: 1,
 	stallToolMinutes: 5,
 	stallIdleMinutes: 10,
 	headlessWaitMinutes: 30,

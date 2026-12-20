@@ -5,6 +5,7 @@
  * SDK hosts can drive it directly. It knows nothing about pi's TUI.
  */
 import { EventEmitter } from "node:events";
+import { verifyFixMessage, verifyOutcome } from "./format.ts";
 import type {
 	Actor,
 	SessionFactory,
@@ -18,6 +19,7 @@ import type {
 	UsageReport,
 	WorkspaceProvider,
 } from "./types.ts";
+import { runCommand } from "./watch.ts";
 
 export interface TaskManagerOptions {
 	createSession: SessionFactory;
@@ -37,6 +39,10 @@ export interface TaskManagerOptions {
 	stallIdleMs?: number;
 	/** After the wrap-up request at the time limit, the run is stopped after this long at the latest. Default 2 min. */
 	timeGraceMs?: number;
+	/** A `verify` command is stopped after this long and counts as failed. Default 10 min. */
+	verifyTimeoutMs?: number;
+	/** Runs `verify` commands. Default: a shell in its own process group. */
+	runCommand?: typeof runCommand;
 }
 
 export interface TaskManagerEvents {
@@ -130,7 +136,17 @@ interface Entry {
 	cancelRequested?: boolean;
 	/** Steers waiting to continue this task: its session must not be released meanwhile. */
 	continuing: number;
+	/** Where the subagent works: the task's directory, or its place in the worktree. */
+	cwd?: string;
+	/** Runs started to fix a failed `verify` since the task was last started or continued. */
+	fixRuns: number;
+	/** Stops the `verify` command in progress. */
+	verifyStop?: () => void;
 }
+
+/** Lines and characters of a `verify` command's output kept for the result and the fix request. */
+const VERIFY_TAIL_LINES = 30;
+const VERIFY_TAIL_CHARS = 3000;
 
 /** How long a steer waits for a run that is just ending before it gives up. */
 const SETTLE_WAIT_MS = 15_000;
@@ -379,6 +395,7 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 		task.cancelledBy = by;
 		task.activity = "cancelling…";
 		entry.cancelRequested = true;
+		entry.verifyStop?.();
 		this.emit("update", task);
 		if (entry.starting) await entry.starting.catch(() => {});
 		try {
@@ -425,6 +442,7 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 			entries.map(async (e) => {
 				clearTimeout(e.timer);
 				e.cancelRequested = true;
+				e.verifyStop?.();
 				if (e.starting) await e.starting.catch(() => {});
 				if (e.task.status === "running") await e.handle?.abort().catch(() => {});
 				await e.finishing?.catch(() => {});
@@ -444,6 +462,7 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 			runTurns: 0,
 			wrapUpSent: false,
 			continuing: 0,
+			fixRuns: 0,
 			watching: 0,
 			openTools: [],
 			progressAt: Date.now(),
@@ -512,6 +531,7 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 		task.readAt = undefined;
 		task.activity = pending ? "continuing…" : "starting…";
 		entry.cancelRequested = false;
+		entry.fixRuns = 0;
 		this.emit("update", task);
 
 		if (entry.handle) {
@@ -531,6 +551,7 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 					spec.cwd = cwd;
 					this.record(entry, { kind: "info", text: `worktree ${info.path} (branch ${info.branch})`, at: Date.now() });
 				}
+				entry.cwd = spec.cwd;
 				entry.handle = await this.options.createSession(task, spec, (event) => this.onEvent(entry, event));
 				if (entry.handle.sessionFile) task.sessionFile = entry.handle.sessionFile;
 			} catch (err) {
@@ -654,7 +675,7 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 					this.finish(entry, entry.stopStatus ?? "failed", { text: event.text, error: entry.stopReason });
 				} else if (event.aborted) this.finish(entry, "cancelled", { text: event.text });
 				else if (event.error) this.finish(entry, "failed", { text: event.text, error: event.error });
-				else this.finish(entry, "done", { text: event.text });
+				else this.completeRun(entry, event.text);
 				return;
 		}
 		this.emit("update", task);
@@ -756,6 +777,55 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 	private report(entry: Entry, reason: string): void {
 		this.record(entry, { kind: "info", text: `stalled? ${reason}`, at: Date.now() });
 		this.emit("stalled", entry.task, reason);
+	}
+
+	/**
+	 * A run ended normally. Without `verify` the task is done. With it, pi-offload runs the command
+	 * in the task's directory; if it fails, the task continues to fix it, up to `verifyRetries` times,
+	 * and is reported with the last outcome either way. The task stays running meanwhile.
+	 */
+	private completeRun(entry: Entry, text: string | undefined): void {
+		const { task, spec } = entry;
+		const command = spec.verify?.trim();
+		if (!command) {
+			this.finish(entry, "done", { text });
+			return;
+		}
+		const run = task.runs;
+		// Checking is not the subagent's working time, and not a stall.
+		this.stopClock(entry);
+		entry.watching++;
+		task.activity = `verifying: ${command}`;
+		this.record(entry, { kind: "info", text: `verify: ${command}`, at: Date.now() });
+		this.emit("update", task);
+		const runner = this.options.runCommand ?? runCommand;
+		const { done, stop } = runner(command, entry.cwd ?? task.cwd, this.options.verifyTimeoutMs ?? 10 * MINUTE);
+		entry.verifyStop = stop;
+		void done.then((r) => {
+			entry.verifyStop = undefined;
+			entry.watching = Math.max(0, entry.watching - 1);
+			if (task.status !== "running" || task.runs !== run || entry.cancelRequested) return;
+			const lines = r.output.trimEnd().split("\n").slice(-VERIFY_TAIL_LINES).join("\n");
+			task.verify = {
+				command,
+				ok: r.code === 0 && !r.timedOut,
+				exitCode: r.code,
+				timedOut: r.timedOut || undefined,
+				tail: lines.length > VERIFY_TAIL_CHARS ? `…${lines.slice(-VERIFY_TAIL_CHARS)}` : lines,
+				fixRuns: entry.fixRuns,
+			};
+			this.record(entry, {
+				kind: task.verify.ok ? "info" : "error",
+				text: `verify ${verifyOutcome(task.verify)}: ${command}`,
+				at: Date.now(),
+			});
+			if (task.verify.ok || entry.fixRuns >= (spec.verifyRetries ?? 1)) {
+				this.finish(entry, "done", { text });
+				return;
+			}
+			entry.fixRuns++;
+			this.beginRun(entry, verifyFixMessage(task.verify));
+		});
 	}
 
 	private finish(entry: Entry, status: TaskStatus, result: { text?: string; error?: string }): void {

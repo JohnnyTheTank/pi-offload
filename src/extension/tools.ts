@@ -16,6 +16,7 @@ export interface DelegateInput {
 	model?: string;
 	thinking?: ThinkingLevel;
 	isolation?: Isolation;
+	verify?: string;
 }
 
 export interface ToolDeps {
@@ -64,6 +65,7 @@ export function registerTools(pi: ExtensionAPI, deps: ToolDeps): void {
 			"Use `delegate` for anything that needs more than one or two quick tool calls; reply briefly to the user afterwards and end your turn.",
 			"Choose `tier` for every task by what it needs, not by habit: `fast` for watching, polling, lookups and mechanical edits; `strong` for work where a wrong answer is expensive; `standard` for the rest. A task that is too hard for its tier costs more than it saves: when a result is weak or a task fails on `fast`, start it again one tier up.",
 			'Use `isolation: "worktree"` when several tasks edit code in parallel or the change is experimental; the result names the branch to review and merge.',
+			"When a task changes code and the project has a quick check (tests, type check, lint), pass it as `verify`: pi-offload runs it itself after the task, sends a failure back for one fix, and reports the outcome. Trust that outcome over the subagent's own claims.",
 		],
 		parameters: Type.Object({
 			title: Type.String({ description: "Short label, 2-6 words" }),
@@ -80,6 +82,12 @@ export function registerTools(pi: ExtensionAPI, deps: ToolDeps): void {
 			isolation: Type.Optional(
 				Type.Union([Type.Literal("none"), Type.Literal("worktree")], {
 					description: 'Run in a separate git worktree on its own branch ("worktree"). Default: none.',
+				}),
+			),
+			verify: Type.Optional(
+				Type.String({
+					description:
+						"Shell command that checks the work, run by pi-offload in the task's directory after it finishes, e.g. `npm test -- src/csv`. A failure goes back to the subagent to fix. Keep it quick and specific.",
 				}),
 			),
 			tier: Type.Optional(
@@ -112,8 +120,9 @@ export function registerTools(pi: ExtensionAPI, deps: ToolDeps): void {
 			const where = task.status === "queued" ? `queued (${tasks.maxConcurrent} already running)` : "started";
 			const agent = task.agent && task.agent !== "general" ? ` with agent ${task.agent}` : "";
 			const model = task.modelLabel ? ` on ${task.modelLabel}` : "";
+			const check = spec.verify ? ` pi-offload checks it with \`${spec.verify}\` when it finishes.` : "";
 			return reply(
-				`Task ${task.id} ${where}${agent}${model}. Its result will arrive as a message. Tell the user briefly and end your turn; do not wait.`,
+				`Task ${task.id} ${where}${agent}${model}.${check} Its result will arrive as a message. Tell the user briefly and end your turn; do not wait.`,
 				{ id: task.id, status: task.status, agent: task.agent, model: task.modelLabel, tier: params.tier },
 			);
 		},

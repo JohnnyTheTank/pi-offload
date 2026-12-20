@@ -70,7 +70,8 @@ The main agent calls `delegate`, says that task `t1` started, and ends its turn.
 1. A system-prompt addition tells the main agent to delegate anything that needs more than one or two quick tool calls. The main agent keeps all its own tools for small things.
 2. `delegate` starts a subagent and returns a task id. At most `maxConcurrent` subagents run at once (default 4). Further tasks wait in a queue.
 3. While a subagent works, the TUI shows it above the editor. The task browser shows the full transcript.
-4. When it finishes, the result goes into the main session as an `offload-result` message, which starts a turn. Results that finish together are batched into one message. A long result is truncated in context, and the full text is written to a file whose path is in the message.
+4. If the task has a `verify` command (`delegate({ verify: "npm test" })` or `verify:` in an agent file), pi-offload runs it when the subagent is done. A failure goes back to the subagent for one fix, and the result says whether the check passed. That is evidence the main agent can trust more than the subagent's own report.
+5. When it finishes, the result goes into the main session as an `offload-result` message, which starts a turn. Results that finish together are batched into one message. A long result is truncated in context, and the full text is written to a file whose path is in the message.
 
 ## Controlling tasks
 

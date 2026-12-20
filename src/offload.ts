@@ -261,6 +261,8 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 				graceTurns: c.graceTurns,
 				timeoutMs: c.timeoutMinutes > 0 ? c.timeoutMinutes * 60_000 : undefined,
 				isolation: input.isolation ?? agent.isolation ?? "none",
+				verify: input.verify?.trim() || agent.verify,
+				verifyRetries: c.verifyRetries,
 				projectTrusted: ctx.isProjectTrusted(),
 				extensionPaths: config().extensions === "inherit" ? extensionPaths() : [],
 				sessionDir,
