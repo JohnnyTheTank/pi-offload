@@ -34,6 +34,8 @@ export interface AgentDefinition {
 	tools?: string[];
 	/** Tools this agent never gets, also extension and MCP tools. Wins over `tools`. */
 	disallowedTools?: string[];
+	/** Shell command pi-offload runs after each run of this agent's tasks, e.g. `npm test`. */
+	verify?: string;
 	maxTurns?: number;
 	isolation?: Isolation;
 	/** `append`: body is added after the subagent prompt. `replace`: body replaces it. */
@@ -157,6 +159,8 @@ export function parseAgentFile(
 	}
 	const problems: string[] = [];
 	const disallowed = frontmatter.disallowed_tools ?? frontmatter.disallowedTools;
+	const verify = frontmatter.verify;
+	if (verify !== undefined && (typeof verify !== "string" || !verify.trim())) problems.push("verify must be a command");
 	const model = frontmatter.model;
 	if (model !== undefined && (typeof model !== "string" || (model !== "inherit" && !model.includes("/")))) {
 		problems.push('model must be "provider/id[:thinking]" or "inherit"');
@@ -187,6 +191,7 @@ export function parseAgentFile(
 			tier: tier as ModelTier | undefined,
 			tools: toList(frontmatter.tools),
 			disallowedTools: toList(disallowed),
+			verify: typeof verify === "string" && verify.trim() ? verify.trim() : undefined,
 			maxTurns: maxTurns as number | undefined,
 			isolation: isolation as Isolation | undefined,
 			promptMode: promptMode as "append" | "replace",
@@ -386,6 +391,7 @@ export function formatAgentList(agents: readonly AgentDefinition[]): string {
 				a.tools ? `tools: ${a.tools.join(", ")}` : undefined,
 				a.disallowedTools ? `without: ${a.disallowedTools.join(", ")}` : undefined,
 				a.isolation === "worktree" ? "worktree" : undefined,
+				a.verify ? `verify: ${a.verify}` : undefined,
 			]
 				.filter(Boolean)
 				.join("; ");

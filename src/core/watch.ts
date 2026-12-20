@@ -304,7 +304,7 @@ interface Run {
 
 function runOnce(
 	command: string,
-	options: WatchCommandOptions,
+	options: Pick<WatchCommandOptions, "cwd" | "env">,
 	onEnd: (fn: () => void) => () => void,
 	runTimeoutMs: number,
 ): Promise<Run> {
@@ -352,6 +352,27 @@ function runOnce(
 		});
 		child.on("close", (code) => done(code));
 	});
+}
+
+/** One run of a shell command in its own process group. `stop` kills it. */
+export function runCommand(
+	command: string,
+	cwd: string,
+	timeoutMs: number,
+): { done: Promise<{ output: string; code: number | null; timedOut: boolean }>; stop: () => void } {
+	let kill: (() => void) | undefined;
+	const done = runOnce(
+		command,
+		{ cwd },
+		(fn) => {
+			kill = fn;
+			return () => {
+				kill = undefined;
+			};
+		},
+		timeoutMs,
+	);
+	return { done, stop: () => kill?.() };
 }
 
 /**

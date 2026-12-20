@@ -587,6 +587,16 @@ describe("pi-offload extension", () => {
 		expect(names).toEqual(expect.arrayContaining(["offload:created", "offload:started", "offload:finished"]));
 	});
 
+	it("checks a task with its verify command and reports the outcome", async () => {
+		const reply = await call("delegate", { title: "Checked", task: "write it", verify: "test -f nothing-here.txt" });
+		expect(reply).toContain("pi-offload checks it with `test -f nothing-here.txt` when it finishes.");
+		await vi.waitFor(() => expect(results().join("\n")).toContain('Task t1 "Checked" done'), 20_000);
+		expect(results().join("\n")).toContain(
+			"Verify `test -f nothing-here.txt` (run by pi-offload): failed (exit 1) after 1 fix run.",
+		);
+		expect(offload.tasks.get("t1")!.runs).toBe(2);
+	});
+
 	it("shows status and logs, steers, continues and cancels through the tools", async () => {
 		await call("delegate", { title: "Slow", task: "SLOW work" });
 		await vi.waitFor(() => expect(offload.tasks.get("t1")?.status).toBe("running"), WAIT);

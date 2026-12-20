@@ -1,5 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
-import { TaskError, TaskManager, TIME_UP_MESSAGE, toRecord, WRAP_UP_MESSAGE } from "../src/core/task-manager.ts";
+import { resultMessage } from "../src/core/format.ts";
+import {
+	TaskError,
+	TaskManager,
+	type TaskManagerOptions,
+	TIME_UP_MESSAGE,
+	toRecord,
+	WRAP_UP_MESSAGE,
+} from "../src/core/task-manager.ts";
 import type {
 	SubagentEvent,
 	SubagentHandle,
@@ -76,6 +84,7 @@ interface SetupOptions {
 	/** Session creation waits for this. */
 	creating?: Promise<void>;
 	disposeMs?: number;
+	runCommand?: TaskManagerOptions["runCommand"];
 }
 
 function setup(opts: SetupOptions = {}) {
@@ -85,6 +94,7 @@ function setup(opts: SetupOptions = {}) {
 		maxConcurrent: opts.maxConcurrent,
 		maxRetained: opts.maxRetained,
 		workspace: opts.workspace,
+		runCommand: opts.runCommand,
 		loadTranscript: (task) => [{ kind: "assistant", text: `loaded ${task.id}`, at: 0 }],
 		createSession: async (task, spec, emit) => {
 			if (opts.failCreate) throw new Error("no model");
@@ -414,6 +424,100 @@ describe("TaskManager", () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+
+	describe("verify", () => {
+		/** A command runner that answers with the given exit codes in turn, and records where it ran. */
+		const runner = (codes: (number | null)[]) => {
+			const calls: { command: string; cwd: string }[] = [];
+			const stops: number[] = [];
+			const run: NonNullable<TaskManagerOptions["runCommand"]> = (command, cwd) => {
+				calls.push({ command, cwd });
+				const code = codes.shift() ?? 0;
+				return {
+					done: Promise.resolve({ output: `line 1\nFAIL code ${code}\n`, code, timedOut: false }),
+					stop: () => stops.push(calls.length),
+				};
+			};
+			return { run, calls, stops };
+		};
+
+		it("checks the work after a run and reports a pass", async () => {
+			const r = runner([0]);
+			const { tasks, session, finishedCount } = setup({ runCommand: r.run });
+			tasks.start(spec("a", { verify: "npm test", cwd: "/repo" }));
+			(await session("t1")).finish("all good");
+			await finishedCount(1);
+			expect(r.calls).toEqual([{ command: "npm test", cwd: "/repo" }]);
+			expect(tasks.get("t1")).toMatchObject({
+				status: "done",
+				resultText: "all good",
+				verify: { command: "npm test", ok: true, exitCode: 0, fixRuns: 0 },
+			});
+		});
+
+		it("sends a failure back to the subagent once, then reports the outcome", async () => {
+			const r = runner([1, 0]);
+			const { tasks, session, finishedCount } = setup({ runCommand: r.run });
+			tasks.start(spec("a", { verify: "npm test" }));
+			const s = await session("t1");
+			s.finish("done, tests pass");
+			await vi.waitFor(() => expect(s.prompts).toHaveLength(2));
+			expect(s.prompts[1]).toContain("`npm test` after your report, and it failed (exit 1)");
+			expect(s.prompts[1]).toContain("FAIL code 1");
+			expect(tasks.get("t1")!.status).toBe("running");
+			s.finish("fixed");
+			await finishedCount(1);
+			expect(tasks.get("t1")).toMatchObject({ status: "done", resultText: "fixed", verify: { ok: true, fixRuns: 1 } });
+			expect(resultMessage(tasks.get("t1")!, 1000)).toContain(
+				"Verify `npm test` (run by pi-offload): passed after 1 fix run.",
+			);
+		});
+
+		it("reports a check that still fails after the fix runs, with the end of its output", async () => {
+			const r = runner([2, 2]);
+			const { tasks, session, finishedCount } = setup({ runCommand: r.run });
+			tasks.start(spec("a", { verify: "make check", verifyRetries: 1 }));
+			const s = await session("t1");
+			s.finish("works");
+			await vi.waitFor(() => expect(s.prompts).toHaveLength(2));
+			s.finish("works now");
+			await finishedCount(1);
+			const task = tasks.get("t1")!;
+			expect(task).toMatchObject({ status: "done", verify: { ok: false, exitCode: 2, fixRuns: 1 } });
+			const message = resultMessage(task, 1000);
+			expect(message).toContain("Verify `make check` (run by pi-offload): failed (exit 2) after 1 fix run.");
+			expect(message).toContain("FAIL code 2");
+		});
+
+		it("reports at once with verifyRetries 0 and stops the check when the task is cancelled", async () => {
+			const r = runner([1]);
+			const { tasks, session, finishedCount } = setup({ runCommand: r.run });
+			tasks.start(spec("a", { verify: "false", verifyRetries: 0 }));
+			(await session("t1")).finish();
+			await finishedCount(1);
+			expect(tasks.get("t1")!.verify).toMatchObject({ ok: false, fixRuns: 0 });
+
+			let resolve!: (r: { output: string; code: number | null; timedOut: boolean }) => void;
+			const stops: string[] = [];
+			const slow = setup({
+				runCommand: () => ({
+					done: new Promise((res) => {
+						resolve = res;
+					}),
+					stop: () => stops.push("stopped"),
+				}),
+			});
+			slow.tasks.start(spec("b", { verify: "sleep 100" }));
+			(await slow.session("t1")).finish();
+			await vi.waitFor(() => expect(slow.tasks.get("t1")!.activity).toBe("verifying: sleep 100"));
+			await slow.tasks.cancel("t1");
+			expect(stops).toEqual(["stopped"]);
+			resolve({ output: "", code: null, timedOut: false });
+			await slow.finishedCount(1);
+			expect(slow.tasks.get("t1")!.status).toBe("cancelled");
+			expect(slow.tasks.get("t1")!.verify).toBeUndefined();
+		});
 	});
 
 	it("counts tool calls that failed and never succeeded with the same arguments", async () => {

@@ -46,6 +46,10 @@ export interface TaskSpec {
 	graceTurns?: number;
 	/** Wall-clock limit per run. 0 or undefined: none. */
 	timeoutMs?: number;
+	/** Shell command pi-offload runs in the task's directory after a run that ended normally. */
+	verify?: string;
+	/** Runs that continue the task to fix a failed `verify` before it is reported. Default 1. */
+	verifyRetries?: number;
 	isolation?: Isolation;
 	/** Trust state of the project, as the main session sees it. Undefined: trusted. */
 	projectTrusted?: boolean;
@@ -124,6 +128,8 @@ export interface Task {
 	question?: TaskQuestion;
 	/** The last run was asked to wrap up at its turn limit or its time limit. */
 	wrappedUp?: "turns" | "time";
+	/** The last check of `verify`, run by pi-offload itself. */
+	verify?: VerifyResult;
 	/** Tool calls of the last run that failed and did not succeed later with the same arguments. */
 	toolErrors?: number;
 	/** How full the subagent's context window was after its last model call, in percent. */
@@ -227,4 +233,16 @@ export interface ScratchpadEntry {
 	to?: string[];
 	/** The author waits for an answer to this entry. */
 	question?: boolean;
+}
+
+/** A `verify` command run by pi-offload after a task's run. */
+export interface VerifyResult {
+	command: string;
+	ok: boolean;
+	exitCode: number | null;
+	timedOut?: boolean;
+	/** The end of its output. */
+	tail: string;
+	/** Fix runs that were started because it failed. */
+	fixRuns: number;
 }

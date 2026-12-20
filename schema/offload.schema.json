@@ -60,6 +60,11 @@
 			"minimum": 0,
 			"description": "Working time per run before the subagent is asked to wrap up; time in watch does not count; 0 = none."
 		},
+		"verifyRetries": {
+			"type": "integer",
+			"minimum": 0,
+			"description": "When a task's verify command fails, continue the task this many times to fix it before reporting; 0 = report at once."
+		},
 		"stallToolMinutes": {
 			"type": "number",
 			"minimum": 0,
