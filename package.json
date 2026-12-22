@@ -39,6 +39,10 @@
 			"types": "./dist/core/index.d.ts",
 			"import": "./dist/core/index.js"
 		},
+		"./durable": {
+			"types": "./dist/durable/index.d.ts",
+			"import": "./dist/durable/index.js"
+		},
 		"./package.json": "./package.json"
 	},
 	"files": [
@@ -91,6 +95,7 @@
 	"peerDependencies": {
 		"@earendil-works/pi-ai": "*",
 		"@earendil-works/pi-coding-agent": "*",
+		"@earendil-works/pi-durable": "*",
 		"@earendil-works/pi-tui": "*",
 		"typebox": "*"
 	},
@@ -103,12 +108,17 @@
 		},
 		"@earendil-works/pi-tui": {
 			"optional": true
+		},
+		"@earendil-works/pi-durable": {
+			"optional": true
 		}
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.6.11",
+		"@earendil-works/chord": "1.10.0",
 		"@earendil-works/pi-ai": "1.10.0",
 		"@earendil-works/pi-coding-agent": "1.10.0",
+		"@earendil-works/pi-durable": "1.10.0",
 		"@earendil-works/pi-tui": "1.10.0",
 		"@types/node": "^26.6.12",
 		"@vitest/coverage-v8": "^5.1.2",

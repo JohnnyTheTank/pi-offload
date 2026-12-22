@@ -15,6 +15,7 @@ export default defineConfig({
 				functions: 80,
 				branches: 65,
 				"src/core/**": { lines: 92, statements: 88, functions: 85, branches: 78 },
+				"src/durable/**": { lines: 88, statements: 85, functions: 85, branches: 70 },
 			},
 		},
 	},

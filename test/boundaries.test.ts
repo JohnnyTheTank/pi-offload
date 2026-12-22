@@ -27,6 +27,17 @@ describe("module boundaries", () => {
 		expect(wrong).toEqual([]);
 	});
 
+	it("the durable engine gets pi-durable from its host: it imports types only, and no other engine", () => {
+		const imports = importsOf("durable");
+		expect(imports.length).toBeGreaterThan(20);
+		const wrong = imports.filter(
+			(i) =>
+				/^\.\.\/(sdk|extension|tui|offload)/.test(i.from) ||
+				(i.from.startsWith("@earendil-works/") && !(i.typeOnly && /\/pi-durable(\/env)?$/.test(i.from))),
+		);
+		expect(wrong).toEqual([]);
+	});
+
 	it("the SDK engine does not depend on the extension or its UI", () => {
 		const wrong = importsOf("sdk").filter((i) => /extension\/|tui\/|offload\.ts/.test(i.from));
 		expect(wrong).toEqual([]);

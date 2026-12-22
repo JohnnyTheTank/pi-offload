@@ -109,6 +109,8 @@ export interface ResultMessageOptions {
 	 * task is gone, so `/offload apply` is not offered and the git commands are.
 	 */
 	endsWithRun?: boolean;
+	/** The host has no `/offload apply` command: only the git commands are offered. */
+	noApply?: boolean;
 }
 
 /** Summary of a worktree branch for result messages. */
@@ -126,12 +128,13 @@ export function worktreeSummary(task: Readonly<Task>, options: ResultMessageOpti
 	const base = wt.base.slice(0, 10);
 	const patch = `\`git diff ${base} ${wt.branch} | git apply\``;
 	if (wt.snapshot) {
-		const bring = options.endsWithRun
-			? `apply them with ${patch}`
-			: `the user runs \`/offload apply ${task.id}\`, or ${patch}`;
+		const bring =
+			options.endsWithRun || options.noApply
+				? `apply them with ${patch}`
+				: `the user runs \`/offload apply ${task.id}\`, or ${patch}`;
 		return `Worktree: ${wt.commits} commit(s) on branch \`${wt.branch}\`, started from a snapshot of the uncommitted changes in the checkout (${base}). Review with \`git diff ${base} ${wt.branch}\`. To bring the changes into the checkout, ${bring}. Do not merge the branch: that would commit the snapshot too.${where}${stat}`;
 	}
-	const apply = options.endsWithRun ? patch : `\`/offload apply ${task.id}\``;
+	const apply = options.endsWithRun || options.noApply ? patch : `\`/offload apply ${task.id}\``;
 	return `Worktree: ${wt.commits} commit(s) on branch \`${wt.branch}\` (based on ${base}). Review with \`git diff ${base}...${wt.branch}\`, merge with \`git merge ${wt.branch}\`, or apply the changes without a commit with ${apply}.${where}${stat}`;
 }
 

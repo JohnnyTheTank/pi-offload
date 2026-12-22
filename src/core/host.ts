@@ -5,7 +5,7 @@
  */
 import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, open, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -50,6 +50,8 @@ export interface WorkHost {
 	/** Creates a directory and its parents. */
 	mkdir(dir: string): Promise<void>;
 	copyFile(from: string, to: string): Promise<void>;
+	/** Writes a text file, replacing one that is there. Its directory must exist. */
+	writeFile(file: string, text: string): Promise<void>;
 	/** Creates a new directory for temporary files. */
 	tempDir(prefix: string): Promise<string>;
 	/** The directory temporary files go to. */
@@ -105,6 +107,7 @@ export const nodeHost: WorkHost = {
 		await mkdir(dir, { recursive: true });
 	},
 	copyFile,
+	writeFile: (file, text) => writeFile(file, text, "utf8"),
 	tempDir: (prefix) => mkdtemp(path.join(os.tmpdir(), prefix)),
 	tempRoot: async () => os.tmpdir(),
 	remove: (target) => rm(target, { recursive: true, force: true }),

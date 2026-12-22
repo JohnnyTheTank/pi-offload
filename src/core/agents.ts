@@ -363,7 +363,7 @@ export function packageAgentFiles(root: string, diagnostics: AgentDiagnostic[]):
 	return files;
 }
 
-export function findAgent(catalog: AgentCatalog, name: string): AgentDefinition | undefined {
+export function findAgent(catalog: Pick<AgentCatalog, "agents">, name: string): AgentDefinition | undefined {
 	const wanted = name.trim().toLowerCase();
 	return catalog.agents.find((a) => a.name.toLowerCase() === wanted);
 }

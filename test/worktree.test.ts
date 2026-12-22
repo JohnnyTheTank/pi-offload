@@ -140,6 +140,23 @@ describe("git worktree isolation", () => {
 		expect(git(repo, "log", "-1", "--format=%s", info.branch)).toMatch(/work in progress/);
 	});
 
+	it("finds the task's directory behind a symbolic link", async () => {
+		fs.symlinkSync(repo, path.join(root, "link"));
+		const { cwd, info } = await createGitWorkspace({ baseDir: base }).acquire(
+			task("t1", "Link"),
+			path.join(root, "link", "pkg"),
+		);
+		expect(cwd).toBe(path.join(info.path, "pkg"));
+	});
+
+	it("with a fixed suffix, a second attempt gets the worktree of the first", async () => {
+		fs.writeFileSync(path.join(repo, "pkg", "new.txt"), "uncommitted\n");
+		const ws = createGitWorkspace({ baseDir: base, suffix: () => "abcd" });
+		const first = await ws.acquire(task("t1", "Again"), repo);
+		expect(first.info).toMatchObject({ branch: "offload/t1-again-abcd", snapshot: true });
+		expect(await ws.acquire(task("t1", "Again"), repo)).toEqual(first);
+	});
+
 	it("fails clearly outside a git repository", async () => {
 		const ws = createGitWorkspace({ baseDir: base });
 		await expect(ws.acquire(task("t5", "x"), root)).rejects.toBeInstanceOf(WorktreeError);

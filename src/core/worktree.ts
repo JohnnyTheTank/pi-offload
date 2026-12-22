@@ -12,6 +12,9 @@ import type { Task, WorkspaceProvider, WorktreeInfo } from "./types.ts";
 
 export const BRANCH_PREFIX = "offload/";
 
+/** Starts the commit message of a snapshot. */
+const SNAPSHOT_SUBJECT = "offload snapshot:";
+
 export class WorktreeError extends Error {
 	override name = "WorktreeError";
 }
@@ -57,7 +60,7 @@ export async function snapshotCommit(
 		const env = { GIT_INDEX_FILE: tmpIndex };
 		await gitOk(host, repoRoot, ["add", "-A"], env);
 		const tree = await gitOk(host, repoRoot, ["write-tree"], env);
-		const args = ["commit-tree", tree, "-p", "HEAD", "-m", `offload snapshot: uncommitted changes for ${label}`];
+		const args = ["commit-tree", tree, "-p", "HEAD", "-m", `${SNAPSHOT_SUBJECT} uncommitted changes for ${label}`];
 		let r = await git(repoRoot, args, undefined, host);
 		if (r.code !== 0 && /user\.(name|email)|identity/i.test(r.stderr))
 			r = await git(repoRoot, [...FALLBACK_IDENTITY, ...args], undefined, host);
@@ -119,6 +122,12 @@ export interface GitWorkspaceOptions {
 	runHooks?: boolean;
 	/** The machine the repository is on. Default: this one. */
 	host?: WorkHost;
+	/**
+	 * The end of a new branch's name, which keeps it apart from those of other sessions. Default: random.
+	 * An engine that runs `acquire` again after a crash returns the same one, and gets the worktree the
+	 * first attempt made.
+	 */
+	suffix?: (task: Readonly<Task>) => string;
 }
 
 export function createGitWorkspace(options: GitWorkspaceOptions = {}): WorkspaceProvider {
@@ -158,6 +167,17 @@ export function createGitWorkspace(options: GitWorkspaceOptions = {}): Workspace
 		return { ...info, commits, diffstat };
 	};
 
+	/** The worktree an earlier `acquire` made before it was cut off: nothing worked in it yet, so its head is its base. */
+	const unfinished = async (repoRoot: string, wtPath: string, branch: string): Promise<WorktreeInfo | undefined> => {
+		const head = await git(wtPath, ["log", "-1", "--format=%H %s"], undefined, host);
+		const current = await git(wtPath, ["branch", "--show-current"], undefined, host);
+		if (head.code !== 0 || current.stdout.trim() !== branch) return undefined;
+		const [base = "", ...subject] = head.stdout.trim().split(" ");
+		const info: WorktreeInfo = { repoRoot, path: wtPath, branch, base, commits: 0 };
+		if (subject.join(" ").startsWith(SNAPSHOT_SUBJECT)) info.snapshot = true;
+		return info;
+	};
+
 	return {
 		async acquire(task, cwd, existing) {
 			const top = await git(cwd, ["rev-parse", "--show-toplevel"], undefined, host);
@@ -165,21 +185,26 @@ export function createGitWorkspace(options: GitWorkspaceOptions = {}): Workspace
 				throw new WorktreeError(`Worktree isolation needs a git repository, and ${cwd} is not inside one`);
 			}
 			const repoRoot = top.stdout.trim();
-			const rel = path.relative(repoRoot, path.resolve(cwd));
+			// Asked of git: `cwd` may lead there through a symbolic link, and `repoRoot` does not.
+			const rel = (await gitOk(host, cwd, ["rev-parse", "--show-prefix"])).replace(/\/$/, "");
 			if (existing && !existing.removed && (await host.exists(existing.path))) {
 				return { cwd: path.join(existing.path, rel), info: existing };
 			}
 			const head = await git(repoRoot, ["rev-parse", "HEAD"], undefined, host);
 			if (head.code !== 0) throw new WorktreeError("Worktree isolation needs at least one commit in the repository");
-			// A new worktree starts from what the user sees, uncommitted changes included.
-			const snapshot = existing ? undefined : await snapshotCommit(repoRoot, task.id);
-			const base = existing?.base ?? snapshot ?? head.stdout.trim();
-			const branch =
-				existing?.branch ?? `${BRANCH_PREFIX}${task.id}-${slugify(task.title)}-${randomBytes(2).toString("hex")}`;
+			const suffix = options.suffix?.(task) ?? randomBytes(2).toString("hex");
+			const branch = existing?.branch ?? `${BRANCH_PREFIX}${task.id}-${slugify(task.title)}-${suffix}`;
 			const baseDir = options.baseDir ?? path.join(await host.tempRoot(), "pi-offload-worktrees");
 			const root = worktreeRoot(repoRoot, baseDir);
-			await host.mkdir(root);
 			const wtPath = path.join(root, branch.slice(BRANCH_PREFIX.length).replace(/[/\\]/g, "-"));
+			if (!existing && options.suffix && (await host.exists(wtPath))) {
+				const made = await unfinished(repoRoot, wtPath, branch);
+				if (made) return { cwd: path.join(wtPath, rel), info: made };
+			}
+			// A new worktree starts from what the user sees, uncommitted changes included.
+			const snapshot = existing ? undefined : await snapshotCommit(repoRoot, task.id, host);
+			const base = existing?.base ?? snapshot ?? head.stdout.trim();
+			await host.mkdir(root);
 			const branchExists =
 				(await git(repoRoot, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], undefined, host)).code === 0;
 			await git(repoRoot, ["worktree", "prune"], undefined, host);
