@@ -25,7 +25,7 @@ import { runStartText, stallLine, stallsText } from "../core/texts.ts";
 import { WATCH_TOOL } from "../core/tool-specs.ts";
 import type { TaskStatus } from "../core/types.ts";
 import { createGitWorkspace } from "../core/worktree.ts";
-import { type Board, type BoardTask, beginRun, type Child, json, workedMs } from "./docs.ts";
+import { type Board, type BoardTask, beginRun, type Child, json, skipDowntime, workedMs } from "./docs.ts";
 import {
 	draftOf,
 	type Engine,
@@ -224,7 +224,14 @@ export function defineTasks(engine: Engine) {
 			await handle.waitForIdle(context);
 			return rt.commit(() => finish("cancelled"), context);
 		}
-		const before = (await rt.snapshot(docs.ChildDoc, conversationId, context)) as Child;
+		let before = (await rt.snapshot(docs.ChildDoc, conversationId, context)) as Child;
+		if (before.tick && now() - before.tick.at >= timing.lateMs) {
+			await change(rt, id, context, async (_r, tx) => {
+				skipDowntime(await openChild(engine, tx, conversationId), now(), timing.lateMs);
+				return undefined;
+			});
+			before = (await rt.snapshot(docs.ChildDoc, conversationId, context)) as Child;
+		}
 		if (before.timeUp && !before.stopped && now() - before.timeUp.at >= timing.timeGraceMs) {
 			await change(rt, id, context, async (_r, tx) => {
 				(await openChild(engine, tx, conversationId)).stopped = "time";
@@ -578,6 +585,8 @@ function nextLook(engine: Engine, record: BoardTask, child: Child): number {
 	}
 	if (stallToolMinutes > 0) looks.push((stallToolMinutes * MINUTE) / 2);
 	if (stallIdleMinutes > 0) looks.push((stallIdleMinutes * MINUTE) / 2);
+	// Often enough to tell how long nothing could run (`skipDowntime`).
+	if (Number.isFinite(Math.min(...looks))) looks.push(timing.lookMs);
 	// It works on something the engine did not send, such as a message the user typed there.
 	if (!child.settles.length) looks.push(timing.busyMs);
 	return Math.min(...looks);
@@ -593,7 +602,7 @@ function stalled(
 	const reasons: string[] = [];
 	if (stallToolMinutes > 0) {
 		for (const tool of running) {
-			const ms = now() - tool.at;
+			const ms = now() - Math.max(tool.at, child.resumedAt ?? 0);
 			if (ms < stallToolMinutes * MINUTE || child.reported.includes(tool.taskId)) continue;
 			child.reported.push(tool.taskId);
 			const summary = child.open.find((c) => c.id === tool.callId)?.summary ?? "";

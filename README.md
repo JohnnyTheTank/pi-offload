@@ -22,6 +22,7 @@
 - **Git worktree isolation.** With `isolation: "worktree"`, a task works on its own branch in a separate checkout. Parallel edits do not collide.
 - **Survives restarts.** Tasks are saved with the session. After a restart, `/steer` continues any of them where it stopped.
 - **Budget and cost.** Turn limits with a wrap-up request, optional timeouts, and per-task tokens and cost. Subagent spend counts in pi's session totals.
+- **Works in Pi Roam.** The [plugin](roam/README.md) brings background tasks to Pi Roam. There they go on by themselves after a restart.
 - **Works in your own SDK host.** `createOffload()` returns the extension and a UI-free `TaskManager`, so you can drive tasks from code.
 
 ## Install
@@ -226,6 +227,8 @@ await offload.tasks.steer("t1", "use pnpm instead of npm");
 console.log(offload.tasks.transcript("t1"));
 ```
 
+For a host on pi-durable, use `pi-offload/durable`; see [docs/durable.md](docs/durable.md).
+
 See [docs/sdk.md](docs/sdk.md) for the options, events and shutdown. A complete terminal host is in [demo/sdk-host.ts](demo/sdk-host.ts), and a web UI built with [assistant-ui](https://www.assistant-ui.com) is in [demo/web](demo/web) (`npm run demo:web:mock` runs it without an API key).
 
 ## Limitations
@@ -244,6 +247,7 @@ See [docs/sdk.md](docs/sdk.md) for the options, events and shutdown. A complete 
 - [Scratchpad](docs/scratchpad.md): how tasks share notes, delivery, limits
 - [Watching](docs/watching.md): waiting for a log line or a command without model calls
 - [SDK hosts](docs/sdk.md): `createOffload`, the `TaskManager` API, events
+- [pi-durable and Pi Roam](docs/durable.md): the durable engine and the plugin
 - [Architecture](docs/architecture.md): how the pieces fit together
 - [Troubleshooting](docs/troubleshooting.md)
 - [Backlog](docs/backlog.md): ideas from other subagent extensions, not planned yet

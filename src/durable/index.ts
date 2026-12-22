@@ -70,6 +70,8 @@ const DEFAULT_TIMING: Timing = {
 	pollMs: 500,
 	busyMs: 1000,
 	watchedMs: 30_000,
+	lookMs: 60_000,
+	lateMs: 10_000,
 };
 
 /** The rules of the tools, which pi's own sessions take from the tools themselves. */

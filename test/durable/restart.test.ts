@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { ctx, openHarness, type Setup, say, sleep, use, waitFor } from "./helpers.ts";
 
 const folder = () => mkdtempSync(path.join(os.tmpdir(), "offload-restart-"));
@@ -38,6 +38,32 @@ describe("restart", () => {
 		expect(results).toHaveLength(1);
 		expect(await second.tasks.list(ctx)).toHaveLength(1);
 		expect(second.reports).toEqual([]);
+	});
+
+	it("does not count the time while nothing ran", async () => {
+		const cwd = folder();
+		const file = path.join(cwd, "session.sqlite");
+		const setup: Setup = {
+			cwd,
+			config: { timeoutMinutes: 0.5, stallIdleMinutes: 0.5, stallToolMinutes: 0.5 },
+			child: ({ text }) => {
+				if (!text.includes("interrupted")) return use(["bash", { command: "sleep 30" }]);
+				return text.includes("went on") ? say("finished") : use(["bash", { command: "sleep 0.2; echo went on" }]);
+			},
+		};
+		const first = await openHarness({ ...setup, storage: await openNodeSqliteStorage(file) });
+		await first.start({ task: "x" });
+		await waitFor(async () => (await first.tasks.get("t1", ctx)).activity?.startsWith("bash"), "the command");
+		await first.close();
+		// An hour later.
+		const real = Date.now;
+		vi.spyOn(Date, "now").mockImplementation(() => real() + 3_600_000);
+		onTestFinished(() => void vi.restoreAllMocks());
+		const second = await openHarness({ ...setup, storage: await openNodeSqliteStorage(file) });
+		const task = await second.until("t1", "done");
+		expect(task.resultText).toBe("finished");
+		expect(task.wrappedUp).toBeUndefined();
+		expect((await second.mainTexts()).filter((t) => /may be stuck|no progress/.test(t))).toEqual([]);
 	});
 
 	it("keeps finished tasks, and continues them after a restart", async () => {

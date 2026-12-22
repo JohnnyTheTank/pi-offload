@@ -89,6 +89,8 @@ export type Child = {
 	reported: TaskId[];
 	idleReported?: boolean;
 	progressAt: number;
+	/** When the run went on after a time in which nothing could run. */
+	resumedAt?: number;
 	/** Entries up to this one are counted in the task. */
 	last?: EntryId;
 	open: OpenCall[];
@@ -163,10 +165,27 @@ export function beginRun(child: Child, now: number): void {
 	delete child.stopped;
 	child.reported = [];
 	delete child.idleReported;
+	delete child.resumedAt;
 	child.progressAt = now;
 	child.open = [];
 	child.doneKeys = [];
 	child.failedKeys = [];
+}
+
+/**
+ * Leaves out a time in which nothing could run: the process was down, or the computer asleep. A run is
+ * looked at regularly, so a look that comes `late` ms after its time tells how long that was.
+ */
+export function skipDowntime(child: Child, now: number, late: number): void {
+	if (!child.tick) return;
+	const lost = now - child.tick.at;
+	if (lost < late) return;
+	child.tick.at = now;
+	child.resumedAt = now;
+	child.progressAt = Math.min(now, child.progressAt + lost);
+	if (child.timeUp) child.timeUp.at += lost;
+	// Time in `watch` does not count anyway.
+	if (!child.watching.calls.length) child.since += lost;
 }
 
 /** Working time of the run: waiting in `watch` does not count. */

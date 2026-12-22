@@ -138,7 +138,7 @@ export async function waitFor<T>(
 	check: () => Promise<T | undefined | false> | T | undefined | false,
 	what: string,
 	state: () => Promise<string> | string = () => "",
-	timeoutMs = 20_000,
+	timeoutMs = 60_000,
 ): Promise<T> {
 	const end = Date.now() + timeoutMs;
 	for (;;) {

@@ -1,24 +1,42 @@
 # Architecture
 
-pi-offload is a pi extension whose core has no UI. The core runs subagents and tracks tasks. The extension layer connects it to pi's tools, commands, messages and session file. The TUI layer draws it.
+pi-offload has a core without pi, two engines that run subagents, and what connects them to a host. The SDK engine runs subagents as pi SDK sessions; the extension connects it to pi's tools, commands, messages and session file, and the TUI draws it. The durable engine runs them as pi-durable tasks; the plugin in `roam/` connects it to Pi Roam.
 
 ```
 src/
   index.ts             public API; the default export is the extension
-  offload.ts           createOffload(): wires core, extension and TUI together
-  core/                no UI, no ExtensionAPI
-    task-manager.ts    queue, concurrency, steering, continuation, limits, events, transcripts
-    child-session.ts   builds a subagent: DefaultResourceLoader + createAgentSession + bindExtensions
-    agents.ts          built-in agents, markdown agent files
+  offload.ts           createOffload(): wires core, SDK engine, extension and TUI together
+  core/                imports no pi package; used by both engines
+    types.ts           tasks, questions, notes
     config.ts          offload.json loading, validation (typebox), layering
+    agents.ts          built-in agents, markdown agent files
+    limits.ts          times and limits
+    messages.ts        reading messages: text, tool calls, arguments
+    model-spec.ts      "provider/id[:thinking]", tiers, which model a task gets
+    tool-specs.ts      names, descriptions and parameters of all tools
+    texts.ts           what tools answer and results say
+    format.ts          durations, counts, task lists
+    prompts.ts         delegation and subagent prompts
+    host.ts            WorkHost: files and commands on the machine a task works on
     worktree.ts        git worktree provider
     scratchpad.ts      shared notes: entries, read positions, subscribers
-    store.ts           saved sessions, result files, transcripts from session files
-    model-spec.ts      "provider/id[:thinking]"
-    compat.ts          the one private pi field we read, CLI flags, -e extension paths
-    format.ts          text for tools, commands, messages
-    prompts.ts         delegation and subagent prompts
     watch.ts           follow a file, repeat a command, until a line matches
+  sdk/                 the pi SDK engine; no UI, no ExtensionAPI
+    task-manager.ts    queue, concurrency, steering, continuation, limits, events, transcripts
+    child-session.ts   builds a subagent: DefaultResourceLoader + createAgentSession + bindExtensions
+    store.ts           saved sessions, result files, transcripts from session files
+    agents.ts          where agent files and packages are looked for
+    models.ts          models of pi's registry
+    compat.ts          the one private pi field we read, CLI flags, -e extension paths
+  durable/             the pi-durable engine
+    index.ts           createDurableOffload(): extensions, tools, sections
+    docs.ts            the documents: board (tasks, notes) and child (state of a run)
+    engine.ts          queue, messages between conversations, hooks for hosts
+    run.ts             a run as a durable task, limits, checks, worktrees, clocks
+    tasks.ts           DurableTasks: start, list, steer, cancel, transcript, scratchpad
+    tools.ts           the tools; search.ts: grep, find and ls for agents that name them
+    fold.ts            reads a subagent's entries into its task
+    env-host.ts        WorkHost on pi-durable's execution environment
   extension/           uses ExtensionAPI
     tools.ts           delegate, task_status, task_steer, task_cancel
     scratchpad.ts      scratchpad_write/_read, digest at run start, delivery while running
@@ -30,7 +48,14 @@ src/
     browser.ts         task browser overlay (list, live transcript, scratchpad)
     widget.ts          active tasks above the editor, footer status
     renderers.ts       tool call/result and result-message rendering
+roam/                  the package pi-offload-roam
+  src/worker.ts        installs the durable engine in a session's worker
+  src/subagents.ts     registers a task's subagent with the session; authors of messages
+  src/server.ts        stores the settings; settings.tsx draws them
+  src/engine/          the durable engine as one file, built by scripts/build-roam.ts
 ```
+
+The next sections are about the SDK engine. [The durable engine](#the-durable-engine) follows after them.
 
 ## A task's life
 
@@ -79,6 +104,26 @@ Each subagent is a full `AgentSession` in the same Node process, not a `pi` subp
 
 The cost is that a subagent which blocks the event loop, for example an extension doing synchronous heavy work, slows down everything. Tools that run commands (`bash`) spawn their own processes as usual.
 
+## The durable engine
+
+A task's run is a durable task of the main agent's conversation, and the subagent is a conversation below it. Everything a run needs to go on is in two documents, so the next process can continue after a crash:
+
+- **Board**, on the main conversation: the tasks, the queue, the scratchpad and who has read it.
+- **Child**, on the subagent's conversation: the signals the run waits for, its working time, its open tool calls.
+
+1. **Start.** `delegate` writes the task to the board and creates its run in the same commit. A call that is repeated after a crash finds the task it made.
+2. **Prepare.** The run makes the worktree and sets up the conversation. Hosts replace the second part (`HostHooks.prepare`). Both can be repeated.
+3. **Wait.** The run sends the prompt and sleeps until the subagent settles, a clock rings or somebody cancels. At each look it brings the task's numbers up to date from new entries and checks limits and stalls. It looks at least once a minute while there is a limit.
+4. **Check and report.** `verify` runs in a phase of its own, which starts again after a crash. The result is sent to the main conversation in the commit that ends the task, so it arrives once.
+
+**Downtime.** Clocks are absolute times. When a look comes much later than planned, the process was down or the computer asleep. `skipDowntime()` moves the run's clocks on by that time.
+
+**One copy of pi-durable.** The harness knows documents, signals and tasks by the module that made them. The engine imports only types, and the host passes its module in. That is also why the plugin can carry the engine as a bundle.
+
+**Pi Roam.** The plugin offers the tools as a thing of the session with a switch, and installs tasks, hooks and prompt sections beside them. Running tasks go on when the switch is off. Pi Roam loads a model in the worker only when a conversation uses it, so `delegate` cannot check models there; `prepare` does.
+
 ## Compatibility
 
 pi-offload uses pi's public extension and SDK API, with one exception. `compat.ts` reads the `ModelRuntime` from `ctx.modelRegistry`, a field that is private in pi's types, because `ExtensionContext` does not offer the runtime. If it disappears, subagents create a runtime from the agent directory instead. They then have the same file-based credentials but not providers registered at runtime. CI tests against the pinned pi version and the latest release.
+
+`test/boundaries.test.ts` checks that `src/core/` imports no pi package and `src/durable/` only types. The durable engine is tested with the pinned pi-durable, the plugin with the pinned Pi Roam.

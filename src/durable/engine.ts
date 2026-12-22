@@ -95,6 +95,10 @@ export interface Timing {
 	busyMs: number;
 	/** How often a run looks at a subagent in `watch`, at most. */
 	watchedMs: number;
+	/** How often a run with a limit is looked at, at least. */
+	lookMs: number;
+	/** A look that comes this much too late means that nothing could run before it. */
+	lateMs: number;
 }
 
 export const STOP = "stop";

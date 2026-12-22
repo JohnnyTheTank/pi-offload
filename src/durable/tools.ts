@@ -35,7 +35,7 @@ import {
 	watchFile,
 	watchPattern,
 } from "../core/watch.ts";
-import type { Child } from "./docs.ts";
+import { type Child, skipDowntime } from "./docs.ts";
 import { authorOf, type Engine, now, openChild } from "./engine.ts";
 import { envHost } from "./env-host.ts";
 import type { Context, ToolApi } from "./runtime.ts";
@@ -195,6 +195,7 @@ export function createTools(engine: Engine): NeutralTool[] {
 			if (!context.abortSignal?.aborted) {
 				await api.commit(async (tx) => {
 					const child = await openChild(engine, tx, api.conversationId);
+					skipDowntime(child, now(), timing.lateMs);
 					const calls = child.watching.calls.filter((c) => c !== api.taskId);
 					if (!calls.length && child.watching.calls.length) child.watchedMs += now() - child.watching.since;
 					child.watching.calls = calls;

@@ -22,6 +22,7 @@ You need Node 22.19 or later and git. The tests use pi-ai's faux provider, tempo
 | `npm run lint`            | Biome lint and format check; `npm run format` fixes what it can                                                                                             |
 | `npm run build`           | compiles `src/` to `dist/`                                                                                                                                  |
 | `npm run check:package`   | build, publint and `npm pack --dry-run`                                                                                                                     |
+| `npm run build:roam`      | builds the durable engine into the Pi Roam plugin (`roam/`); see [AGENTS.md](AGENTS.md) for the checks there                                                |
 | `npm run schema`          | regenerates `schema/offload.schema.json` after config changes                                                                                               |
 | `npm run screenshots`     | re-renders the README images from the real task browser                                                                                                     |
 | `npm run test:live`       | the demo scenario against real models; needs keys in `.env`, costs money                                                                                    |
@@ -32,7 +33,7 @@ You need Node 22.19 or later and git. The tests use pi-ai's faux provider, tempo
 
 ## Working on the code
 
-- [docs/architecture.md](docs/architecture.md) explains the layout. `src/core` must not import any pi package; `src/sdk` must stay free of UI and `ExtensionAPI` code.
+- [docs/architecture.md](docs/architecture.md) explains the layout. `src/core` must not import any pi package; `src/sdk` must stay free of UI and `ExtensionAPI` code. A change in `src/core` reaches both engines.
 - Add a test with every behaviour change. The extension and capability tests in `test/` show how to drive a real pi session with the faux provider.
 - Keep `src/core` coverage above the thresholds in `vitest.config.ts`.
 - Code, comments and docs are in English. Write docs in plain, short sentences.

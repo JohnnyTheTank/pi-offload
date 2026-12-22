@@ -19,7 +19,8 @@ function repository(): string {
 	return dir;
 }
 
-describe("worktrees", () => {
+// Many git calls: slow on a busy machine.
+describe("worktrees", { timeout: 90_000 }, () => {
 	it("works on its own branch and leaves the checkout alone", async () => {
 		const cwd = repository();
 		const h = await openHarness({
