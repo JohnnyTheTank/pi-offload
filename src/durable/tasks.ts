@@ -28,6 +28,7 @@ import type {
 import { type Board, type BoardTask, json, type ModelRef, type TaskSpec } from "./docs.ts";
 import {
 	type Engine,
+	fromMain,
 	now,
 	openBoard,
 	openChild,
@@ -37,6 +38,7 @@ import {
 	reportOf,
 	requeue,
 	STOP,
+	senderOf,
 	sendToChild,
 	tellMain,
 } from "./engine.ts";
@@ -125,7 +127,9 @@ export class DurableTasks {
 				input,
 			},
 			(provider, modelId) =>
-				!this.models || this.models.getModel(provider, modelId) ? { provider, modelId } : undefined,
+				!this.models || this.engine.host.loadsModelsOnUse || this.models.getModel(provider, modelId)
+					? { provider, modelId }
+					: undefined,
 		);
 	}
 
@@ -213,7 +217,8 @@ export class DurableTasks {
 			} else if (before === "running") {
 				const state = child === undefined ? undefined : await openChild(engine, tx, child);
 				const reminded = `${text}\n\n${STEER_REMINDER}`;
-				const out = { text: reminded, to: "task", kind: "message", taskId: task.id } as const;
+				const from = fromMain(this.parentId);
+				const out = { text: reminded, to: "task", kind: "message", taskId: task.id, from } as const;
 				// Between two runs (it starts, or its check runs) nobody takes the message: it waits for the next prompt.
 				if (!handle || !state || !(await sendToChild(engine, tx, handle, state, out))) record.pending.push(text);
 			} else requeue(record, text);
@@ -277,7 +282,8 @@ export class DurableTasks {
 			if (writer && note.question) writer.task.question = { seq: note.seq, text: note.text, to: note.to ?? ["main"] };
 			if (parent && author.kind === "task") {
 				if (note.to?.includes("main")) {
-					await tellMain(engine, tx, parent, { text: reportOf(note), kind: "report", taskId: author.id });
+					const from = writer ? senderOf(writer) : { taskId: author.id };
+					await tellMain(engine, tx, parent, { text: reportOf(note), kind: "report", ...from });
 				} else if (!note.to?.length) {
 					// The main agent reads it when it is its turn anyway.
 					await parent.admit(tx, { type: "write", entry: quietEntry(NOTE_ENTRY, newNotesText([note])) });

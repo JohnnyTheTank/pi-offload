@@ -39,6 +39,7 @@ import type { Child } from "./docs.ts";
 import { authorOf, type Engine, now, openChild } from "./engine.ts";
 import { envHost } from "./env-host.ts";
 import type { Context, ToolApi } from "./runtime.ts";
+import { SEARCH_TOOLS } from "./search.ts";
 import { DurableTasks, type MainAgent } from "./tasks.ts";
 
 export interface ToolReply {
@@ -49,8 +50,11 @@ export interface ToolReply {
 /** A tool without the shape its host wants: a durable tool, or a member of a Pi Roam tool kind. */
 export interface NeutralTool {
 	spec: ToolSpec;
-	/** Offered to the main agent, to subagents, or to both. */
-	for: "main" | "task" | "both";
+	/**
+	 * Offered to the main agent, to subagents, or to both. `search`: to subagents whose agent file names
+	 * it, when the host has no tool of that name.
+	 */
+	for: "main" | "task" | "both" | "search";
 	/** Safe to run again after a crash. */
 	replay: "safe" | "unsafe";
 	run(args: unknown, api: ToolApi, context: Context): Promise<ToolReply>;
@@ -256,6 +260,15 @@ export function createTools(engine: Engine): NeutralTool[] {
 			return { text: describeWatch(outcome, args.file!, "file", !!pattern), details: details(outcome) };
 		}),
 	);
+	for (const { spec, run } of SEARCH_TOOLS) {
+		tools.push(
+			tool(spec, { for: "search" }, async (args, api, context) => {
+				if (!api.env) throw new Error("This conversation has no environment to search");
+				const host = envHost(api.env, context, engine.runtime.withAbortSignal);
+				return { text: await run(args as never, { host, cwd: api.env.cwd }), details: {} };
+			}),
+		);
+	}
 	return tools;
 }
 

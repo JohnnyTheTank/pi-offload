@@ -6,3 +6,5 @@ coverage/
 *.tgz
 demo/playground/.pi/
 .env
+roam/src/engine/
+roam/LICENSE

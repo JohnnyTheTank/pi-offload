@@ -30,6 +30,7 @@ import {
 	draftOf,
 	type Engine,
 	errorText,
+	fromMain,
 	now,
 	openBoard,
 	openChild,
@@ -38,6 +39,7 @@ import {
 	REPORT_ENTRY,
 	requeue,
 	STOP,
+	senderOf,
 	sendToChild,
 	tellMain,
 } from "./engine.ts";
@@ -178,7 +180,7 @@ export function defineTasks(engine: Engine) {
 				type: "input",
 				whenBusy: "steer",
 				notify: { taskId: rt.taskId, key },
-				...draftOf(engine, { text, to: "task", kind: "prompt", taskId: task.id }),
+				...draftOf(engine, { text, to: "task", kind: "prompt", taskId: task.id, from: fromMain(rt.conversationId) }),
 			});
 			beginRun(child, now());
 			child.settles = [key];
@@ -259,12 +261,13 @@ export function defineTasks(engine: Engine) {
 					to: "task",
 					kind: "message",
 					taskId: id,
+					from: fromMain(rt.conversationId),
 				});
 			} else {
 				const reasons = stalled(engine, child, slow);
 				if (reasons.length) {
 					const text = stallsText(reasons.map((reason) => stallLine(r.task, reason)));
-					await tellMain(engine, tx, parent, { text, kind: "stalled", taskId: id });
+					await tellMain(engine, tx, parent, { text, kind: "stalled", ...senderOf(r) });
 				}
 			}
 			return sleep(tx, rt, r, child);
@@ -395,7 +398,7 @@ export function defineTasks(engine: Engine) {
 				if (status === "cancelled") {
 					await parent.admit(tx, { type: "write", entry: quietEntry(REPORT_ENTRY, message) });
 				} else {
-					await tellMain(engine, tx, parent, { text: message, kind: "result", taskId: id });
+					await tellMain(engine, tx, parent, { text: message, kind: "result", ...senderOf(r), status });
 					t.readAt = now();
 				}
 			}
@@ -511,7 +514,13 @@ export function defineTasks(engine: Engine) {
 					child.wrappedUp = by;
 					const text = WRAP_UP_MESSAGE;
 					if (handle)
-						await sendToChild(engine, tx, handle, child, { text, to: "task", kind: "message", taskId: child.taskId });
+						await sendToChild(engine, tx, handle, child, {
+							text,
+							to: "task",
+							kind: "message",
+							taskId: child.taskId,
+							from: fromMain(child.parentId),
+						});
 					return { status: "terminal", outcome: { status: "completed", result: {} } };
 				}, context);
 			},
@@ -636,15 +645,17 @@ async function configureChild(
 	{ cwd, spec }: { cwd: string; spec: BoardTask["spec"] },
 	context: Context,
 ): Promise<void> {
-	const { durable, mainExtension, childExtension } = engine;
+	const { durable, mainExtension, childExtension, searchExtension } = engine;
 	const main = await rt.agent(context);
-	const own = (childExtension.tools ?? []).map((t) => t.name);
-	const extensions = [
-		...main.extensions.filter((e) => e.name !== mainExtension.name && e.name !== childExtension.name),
-		childExtension,
-	];
-	const known = new Set(extensions.flatMap((e) => (e.tools ?? []).map((t) => t.name)));
-	let tools = spec.tools?.filter((name) => known.has(name) && !own.includes(name));
+	const names = (e: { tools?: readonly { name: string }[] }) => (e.tools ?? []).map((t) => t.name);
+	const ours = new Set([mainExtension.name, childExtension.name, searchExtension.name]);
+	const inherited = main.extensions.filter((e) => !ours.has(e.name));
+	const has = new Set(inherited.flatMap(names));
+	const search = names(searchExtension).filter((name) => spec.tools?.includes(name) && !has.has(name));
+	const own = [...names(childExtension), ...search];
+	const extensions = [...(search.length ? [searchExtension] : []), ...inherited, childExtension];
+	const known = new Set([...has, ...own]);
+	let tools = spec.tools?.filter((name) => known.has(name));
 	if (spec.tools?.length && !tools?.length) {
 		throw new Error(`None of the agent's tools exist here: ${spec.tools.join(", ")}`);
 	}

@@ -1,5 +1,5 @@
 /** Scratchpad, questions, `watch`, agents and models in the durable engine. */
-import { appendFileSync, mkdtempSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -160,6 +160,44 @@ describe("agents and models", () => {
 		expect(child.tools).toContain("read");
 		expect(child.tools).toContain("watch");
 		expect(child.tools).not.toContain("bash");
+	});
+
+	it("an agent without a shell can still search", async () => {
+		const cwd = folder();
+		mkdirSync(path.join(cwd, "src", "node_modules"), { recursive: true });
+		writeFileSync(path.join(cwd, "src", "a.ts"), "const port = 1;\nconst PORT = 2;\n");
+		writeFileSync(path.join(cwd, "src", "node_modules", "b.ts"), "const port = 3;\n");
+		const h = await openHarness({
+			cwd,
+			child: ({ text }) =>
+				text.includes("toolResult")
+					? say("found")
+					: use(
+							["grep", { pattern: "port", glob: "*.ts", ignoreCase: true }],
+							["find", { pattern: "*.ts" }],
+							["find", { pattern: "src/*.ts" }],
+							["ls", { path: "src" }],
+							["grep", { pattern: "$(touch hacked)", literal: true, path: "-r" }],
+						),
+		});
+		await h.start({ task: "x", agent: "scout" });
+		await h.until("t1", "done");
+		const last = h.requests.filter((r) => r.who === "child").at(-1)!;
+		expect(last.tools).toEqual(expect.arrayContaining(["read", "grep", "find", "ls", "watch"]));
+		expect(last.tools).not.toContain("bash");
+		const results = last.text.split("<toolResult> ").slice(1);
+		expect(results[0]!.trim()).toBe("src/a.ts:1:const port = 1;\nsrc/a.ts:2:const PORT = 2;");
+		expect(results[1]!.trim()).toBe("src/a.ts");
+		expect(results[2]!.trim()).toBe("src/a.ts");
+		expect(results[3]!.trim()).toBe("a.ts\nnode_modules/");
+		expect(results[4]).toContain("No such file");
+		expect(existsSync(path.join(cwd, "hacked"))).toBe(false);
+		// The others do not get them.
+		await h.start({ task: "x" });
+		await h.until("t2", "done");
+		expect(h.requests.filter((r) => r.who === "child").at(-1)!.tools).not.toContain("grep");
+		await h.ask("hi");
+		expect(h.requests.at(-1)!.tools).not.toContain("grep");
 	});
 
 	it("names what is wrong with a delegate call", async () => {

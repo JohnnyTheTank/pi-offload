@@ -39,14 +39,23 @@ export interface DurableOffloadOptions {
 
 export interface DurableOffload {
 	/**
-	 * Install both in the harness's registry, in this order. Tools with equal names come from the last
-	 * one, so the main agent gets its own; subagents are set up without the last one.
+	 * Install them in the harness's registry, in this order. Tools with equal names come from the last
+	 * one, so the main agent gets its own; subagents are set up without the last one. A host with tools
+	 * named `grep`, `find` or `ls` leaves the first one out.
 	 */
-	extensions: readonly [subagent: AnyExtension, main: AnyExtension];
-	/** The tools without pi-durable's shape, for hosts that offer tools their own way. */
+	extensions: readonly [search: AnyExtension, subagent: AnyExtension, main: AnyExtension];
+	/**
+	 * What the extensions are made of, without the tools: for hosts that offer `tools` their own way and
+	 * install the rest under a name of theirs. The sections need no selection: each is empty in
+	 * conversations it is not for.
+	 */
+	parts: Required<Pick<AnyExtension, "tasks" | "hooks" | "sections">>;
+	/** The tools without pi-durable's shape. */
 	tools: readonly NeutralTool[];
 	/** Holds the tasks of every conversation: what a panel watches. */
 	BoardDoc: Engine["docs"]["BoardDoc"];
+	/** Whether a conversation is a subagent's of pi-offload. */
+	isSubagent(access: Pick<Access, "snapshot">, conversationId: ConversationId, context: Context): Promise<boolean>;
 	/** The tasks of a conversation, for the host: `offload.tasks(harness, root.id, models)`. */
 	tasks(access: Access | Harness, conversationId: ConversationId, models?: Models): DurableTasks;
 	/** The rules for delegating, as the main agent's system prompt has them. */
@@ -102,6 +111,7 @@ export function createDurableOffload(runtime: Runtime, options: DurableOffloadOp
 
 	const tools = createTools(engine);
 	const offered = (who: "main" | "task") => tools.filter((t) => t.for === who || t.for === "both");
+	const search = tools.filter((t) => t.for === "search");
 	const define = (t: NeutralTool, deferred: boolean) =>
 		durable.defineTool({
 			name: t.spec.name,
@@ -119,43 +129,52 @@ export function createDurableOffload(runtime: Runtime, options: DurableOffloadOp
 	const promptFor = (tasks: DurableTasks, main: Pick<MainAgent, "model" | "thinkingLevel">) =>
 		[delegationPrompt(engine.agents(), tasks.tierLabels(main)), guidelines(offered("main"))].join("\n\n");
 
+	const subagentSection = durable.section("offload-subagent", async ({ conversationId, read }, context) => {
+		const record = await subagentRecord(engine, read, conversationId, context);
+		if (!record) return undefined;
+		const { systemPrompt, promptMode } = record.spec;
+		const { worktree } = record.task;
+		return [
+			promptMode === "replace" ? undefined : `${SUBAGENT_PROMPT}\n${guidelines(offered("task"))}`,
+			systemPrompt,
+			worktree && worktreePrompt(worktree.branch),
+		]
+			.filter(Boolean)
+			.join("\n\n");
+	});
+	const delegationSection = durable.section("offload-delegation", async ({ conversationId, agent, read }, context) => {
+		if (!config().delegationPrompt || (await subagentRecord(engine, read, conversationId, context))) return undefined;
+		return promptFor(new DurableTasks(engine, read as unknown as Access, conversationId), agent);
+	});
+	const tasks = [RunTask, Clock, Release, Limit];
+	engine.searchExtension = durable.defineExtension({
+		name: "offload.search",
+		tools: search.map((t) => define(t, true)),
+	}) as AnyExtension;
 	engine.childExtension = durable.defineExtension({
 		name: "offload.subagent",
 		tools: offered("task").map((t) => define(t, true)),
 		hooks: [limits],
-		sections: [
-			durable.section("offload-subagent", async ({ conversationId, read }, context) => {
-				const record = await subagentRecord(engine, read, conversationId, context);
-				if (!record) return undefined;
-				const { systemPrompt, promptMode } = record.spec;
-				const { worktree } = record.task;
-				return [
-					promptMode === "replace" ? undefined : `${SUBAGENT_PROMPT}\n${guidelines(offered("task"))}`,
-					systemPrompt,
-					worktree && worktreePrompt(worktree.branch),
-				]
-					.filter(Boolean)
-					.join("\n\n");
-			}),
-		],
+		sections: [subagentSection],
 	}) as AnyExtension;
 	engine.mainExtension = durable.defineExtension({
 		name: "offload.main",
 		tools: offered("main").map((t) => define(t, false)),
-		tasks: [RunTask, Clock, Release, Limit],
-		sections: [
-			durable.section("offload-delegation", async ({ conversationId, agent, read }, context) => {
-				if (!config().delegationPrompt || (await subagentRecord(engine, read, conversationId, context)))
-					return undefined;
-				return promptFor(new DurableTasks(engine, read as unknown as Access, conversationId), agent);
-			}),
-		],
+		tasks,
+		sections: [delegationSection],
 	}) as AnyExtension;
 
 	return {
-		extensions: [engine.childExtension, engine.mainExtension],
+		extensions: [engine.searchExtension, engine.childExtension, engine.mainExtension],
+		parts: {
+			tasks,
+			hooks: [limits],
+			sections: [subagentSection, delegationSection],
+		} as unknown as DurableOffload["parts"],
 		tools,
 		BoardDoc: engine.docs.BoardDoc,
+		isSubagent: async (access, conversationId, context) =>
+			(await subagentRecord(engine, access as never, conversationId, context)) !== undefined,
 		tasks: (access, conversationId, models) =>
 			new DurableTasks(engine, access as unknown as Access, conversationId, models),
 		delegationPrompt: (main, models) =>

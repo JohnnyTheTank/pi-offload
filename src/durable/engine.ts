@@ -8,7 +8,7 @@
 import type { AgentDefinition } from "../core/agents.ts";
 import type { OffloadConfig } from "../core/config.ts";
 import { reportsText } from "../core/texts.ts";
-import type { ScratchpadAuthor, ScratchpadEntry } from "../core/types.ts";
+import type { ScratchpadAuthor, ScratchpadEntry, TaskStatus } from "../core/types.ts";
 import type { Board, BoardTask, Child, Docs, TaskSpec } from "./docs.ts";
 import type {
 	Access,
@@ -32,6 +32,10 @@ export interface Outgoing {
 	kind: "prompt" | "message" | "result" | "report" | "stalled";
 	/** The task it is about. */
 	taskId?: string;
+	/** The sender's conversation and title (a subagent's, or the main one), for hosts that show who a message is from. */
+	from?: { conversationId: ConversationId; title: string };
+	/** How the task ended, with a result. */
+	status?: TaskStatus;
 }
 
 /** What a host with its own way of creating agents replaces. */
@@ -41,6 +45,11 @@ export interface HostHooks {
 	 * crash, so it must be safe to repeat.
 	 */
 	prepare?(setup: ChildSetup, access: Access & { models: Models }, context: Context): Promise<void>;
+	/**
+	 * The host loads a model only once a conversation uses it, so `delegate` cannot tell whether a model
+	 * exists. `prepare` then checks it, and the task fails if it is missing.
+	 */
+	loadsModelsOnUse?: boolean;
 	/** Content (and entry) of a message, e.g. with an author. Default: the text. */
 	draft?(message: Outgoing): Pick<InputDraft, "content" | "entry">;
 }
@@ -70,6 +79,8 @@ export interface Engine {
 	/** Set once the tasks and extensions exist. */
 	createRun(tx: Tx, input: { taskId: string }, parentId: ConversationId): Promise<TaskId>;
 	createRelease(tx: Tx, input: { taskId: string }, parentId: ConversationId): Promise<TaskId>;
+	/** `grep`, `find` and `ls`, for agents that name them. */
+	searchExtension: AnyExtension;
 	childExtension: AnyExtension;
 	mainExtension: AnyExtension;
 }
@@ -199,6 +210,15 @@ export const quietEntry = (kind: string, text: string) => ({
 	kind,
 	model: [{ role: "user" as const, content: [{ type: "text" as const, text }], timestamp: now() }],
 });
+
+/** Whose message to the main agent it is. */
+export const senderOf = ({ task, child }: Pick<BoardTask, "task" | "child">): Pick<Outgoing, "taskId" | "from"> => ({
+	taskId: task.id,
+	...(child !== undefined && { from: { conversationId: child, title: task.title } }),
+});
+
+/** Whose message to a subagent it is. */
+export const fromMain = (conversationId: ConversationId) => ({ conversationId, title: "main" });
 
 export const authorOf = (id: string, title: string): ScratchpadAuthor => ({ kind: "task", id, title });
 

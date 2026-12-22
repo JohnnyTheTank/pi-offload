@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "offload.tasks",
+	"version": "0.1.0",
+	"title": "Offload",
+	"description": "Background subagents with a queue, checks, git worktrees, limits and a shared scratchpad. The main agent delegates tasks and stays free; tasks go on after a restart.",
+	"icon": "smart_toy",
+	"requires": ["pi.sessions"]
+}
