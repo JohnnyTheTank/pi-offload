@@ -43,7 +43,28 @@ export interface TaskManagerOptions {
 	verifyTimeoutMs?: number;
 	/** Runs `verify` commands. Default: a shell in its own process group. */
 	runCommand?: typeof runCommand;
+	/** Decides which queued tasks start, and in which order. Default: oldest first. See `setScheduler`. */
+	scheduler?: Scheduler;
 }
+
+/** What a scheduler sees when queued tasks may start. */
+export interface QueueState {
+	/** Queued tasks, oldest first. */
+	queued: readonly Task[];
+	/** The tasks that are running. */
+	running: readonly Task[];
+	/** Free slots: `maxConcurrent` minus the running tasks. At least 1. */
+	free: number;
+}
+
+/**
+ * Picks the queued tasks to start now, as ids in start order. The manager starts them until the
+ * slots are full and ignores ids of tasks that are not queued. A task it leaves out stays queued
+ * and is offered again in the next round: when a task is added, continued or ends, after
+ * `configure`, and when the host calls `schedule()`. It is called only while a task is queued and
+ * a slot is free, never during `shutdown`, and must not throw.
+ */
+export type Scheduler = (state: QueueState) => Iterable<string>;
 
 export interface TaskManagerEvents {
 	/** A task was added. */
@@ -160,6 +181,10 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 	private counter = 0;
 	/** Set during shutdown(): nothing new is launched. */
 	private closing = false;
+	private scheduler?: Scheduler;
+	/** A round of starts is under way; a call during it asks for one more round. */
+	private pumping = false;
+	private pumpAgain = false;
 	private sweeper?: NodeJS.Timeout;
 	private stallToolMs: number;
 	private stallIdleMs: number;
@@ -172,6 +197,7 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 		this.transcriptLimit = Math.max(50, options.transcriptLimit ?? 2000);
 		this.stallToolMs = Math.max(0, options.stallToolMs ?? 5 * MINUTE);
 		this.stallIdleMs = Math.max(0, options.stallIdleMs ?? 10 * MINUTE);
+		this.scheduler = options.scheduler;
 	}
 
 	get maxConcurrent(): number {
@@ -195,6 +221,24 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 		if (limits.stallIdleMs !== undefined) this.stallIdleMs = Math.max(0, limits.stallIdleMs);
 		this.pump();
 		void this.release();
+	}
+
+	/**
+	 * Let the host decide which queued tasks start and in which order, e.g. to hold the queue, pause
+	 * single tasks or run one task alone. Without a scheduler (or with `undefined`) queued tasks start
+	 * oldest first as slots free up. Queued tasks are offered to the new scheduler at once.
+	 */
+	setScheduler(scheduler: Scheduler | undefined): void {
+		this.scheduler = scheduler;
+		this.pump();
+	}
+
+	/**
+	 * Start queued tasks now, as far as the scheduler and the free slots allow. Call it when
+	 * something a scheduler's answer depends on has changed (a hold ended, a task was unpaused).
+	 */
+	schedule(): void {
+		this.pump();
 	}
 
 	/** Queue a task; it starts as soon as a slot is free. Returns immediately. */
@@ -381,6 +425,29 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 		return task;
 	}
 
+	/**
+	 * Put a task that ended before its first run back in the queue, with its own prompt: one that was
+	 * still queued when the host stopped (restored as `interrupted`), or was cancelled in the queue.
+	 * False, and nothing changes, when the task is unknown, queued or running, still saving its
+	 * state, or has a session, a run or a worktree: `steer` continues such a task.
+	 */
+	requeue(id: string): boolean {
+		const entry = this.entries.get(normalizeId(id));
+		if (!entry) return false;
+		const { task } = entry;
+		if (isActive(task.status) || entry.finishing) return false;
+		if (entry.handle || task.sessionFile || task.runs > 0 || task.worktree) return false;
+		entry.pending = undefined;
+		task.status = "queued";
+		task.endedAt = undefined;
+		task.error = undefined;
+		task.cancelledBy = undefined;
+		task.activity = undefined;
+		this.emit("update", task);
+		this.pump();
+		return true;
+	}
+
 	/** Cancel a queued or running task. Finished tasks are returned unchanged. */
 	async cancel(id: string, by: Actor = "user"): Promise<Task> {
 		const entry = this.require(id);
@@ -523,11 +590,45 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 		return n;
 	}
 
+	/** Starts queued tasks. A call from inside a round (a listener of `update`) runs one more round after it. */
 	private pump(): void {
-		if (this.closing) return;
+		if (this.pumping) {
+			this.pumpAgain = true;
+			return;
+		}
+		this.pumping = true;
+		try {
+			do {
+				this.pumpAgain = false;
+				if (this.closing) return;
+				if (this.scheduler) this.startPicked(this.scheduler);
+				else this.startOldest();
+			} while (this.pumpAgain);
+		} finally {
+			this.pumping = false;
+		}
+	}
+
+	private startOldest(): void {
 		for (const entry of this.entries.values()) {
 			if (this.runningCount() >= this.maxConcurrent) return;
 			if (entry.task.status === "queued") this.launch(entry);
+		}
+	}
+
+	private startPicked(scheduler: Scheduler): void {
+		const queued: Task[] = [];
+		const running: Task[] = [];
+		for (const { task } of this.entries.values()) {
+			if (task.status === "queued") queued.push(task);
+			else if (task.status === "running") running.push(task);
+		}
+		const free = this.maxConcurrent - running.length;
+		if (!queued.length || free <= 0) return;
+		for (const id of scheduler({ queued, running, free })) {
+			if (this.runningCount() >= this.maxConcurrent) return;
+			const entry = this.entries.get(normalizeId(id));
+			if (entry?.task.status === "queued") this.launch(entry);
 		}
 	}
 

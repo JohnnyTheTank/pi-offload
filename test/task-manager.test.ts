@@ -85,6 +85,7 @@ interface SetupOptions {
 	creating?: Promise<void>;
 	disposeMs?: number;
 	runCommand?: TaskManagerOptions["runCommand"];
+	scheduler?: TaskManagerOptions["scheduler"];
 }
 
 function setup(opts: SetupOptions = {}) {
@@ -95,6 +96,7 @@ function setup(opts: SetupOptions = {}) {
 		maxRetained: opts.maxRetained,
 		workspace: opts.workspace,
 		runCommand: opts.runCommand,
+		scheduler: opts.scheduler,
 		loadTranscript: (task) => [{ kind: "assistant", text: `loaded ${task.id}`, at: 0 }],
 		createSession: async (task, spec, emit) => {
 			if (opts.failCreate) throw new Error("no model");
@@ -186,6 +188,145 @@ describe("TaskManager", () => {
 		expect(tasks.maxConcurrent).toBe(2);
 		expect(tasks.get("t2")!.status).toBe("running");
 		await session("t2");
+	});
+
+	describe("scheduler", () => {
+		it("starts the picked tasks in the picked order and leaves the rest queued", async () => {
+			const { tasks, session } = setup({ maxConcurrent: 1 });
+			const seen: { queued: string[]; running: string[]; free: number }[] = [];
+			let hold = true;
+			tasks.setScheduler(({ queued, running, free }) => {
+				seen.push({ queued: queued.map((t) => t.id), running: running.map((t) => t.id), free });
+				return hold ? [] : queued.map((t) => t.id).reverse();
+			});
+			tasks.start(spec("a"));
+			tasks.start(spec("b"));
+			tasks.start(spec("c"));
+			expect(tasks.list().map((t) => t.status)).toEqual(["queued", "queued", "queued"]);
+			expect(seen.at(-1)).toEqual({ queued: ["t1", "t2", "t3"], running: [], free: 1 });
+
+			hold = false;
+			tasks.schedule();
+			// One slot: only the first pick starts.
+			expect(tasks.list().map((t) => t.status)).toEqual(["queued", "queued", "running"]);
+			// No free slot: the scheduler is not asked.
+			const asked = seen.length;
+			tasks.schedule();
+			expect(seen.length).toBe(asked);
+
+			(await session("t3")).finish();
+			expect(tasks.list().map((t) => t.status)).toEqual(["queued", "running", "done"]);
+			expect(seen.at(-1)).toEqual({ queued: ["t1", "t2"], running: [], free: 1 });
+			await session("t2");
+		});
+
+		it("ignores picks that are unknown or not queued, and never starts more than the slots allow", async () => {
+			const { tasks, session } = setup({ maxConcurrent: 2, scheduler: () => ["nope", "t1", "1", "t3", "t2"] });
+			tasks.start(spec("a"));
+			expect(tasks.get("t1")!.status).toBe("running");
+			tasks.start(spec("b"));
+			tasks.start(spec("c"));
+			tasks.start(spec("d"));
+			expect(tasks.list().map((t) => t.status)).toEqual(["running", "running", "queued", "queued"]);
+			// t4 is never picked: it stays queued although a slot frees up.
+			(await session("t1")).finish();
+			(await session("t2")).finish();
+			expect(tasks.list().map((t) => t.status)).toEqual(["done", "done", "running", "queued"]);
+			await session("t3");
+		});
+
+		it("gates continuations and goes back to oldest first without a scheduler", async () => {
+			const { tasks, session, finishedCount } = setup({ maxConcurrent: 1, scheduler: () => [] });
+			tasks.start(spec("a"));
+			tasks.start(spec("b"));
+			expect(tasks.active().map((t) => t.status)).toEqual(["queued", "queued"]);
+			tasks.setScheduler(undefined);
+			expect(tasks.get("t1")!.status).toBe("running");
+			tasks.setScheduler(() => []);
+			(await session("t1")).finish();
+			await finishedCount(1);
+			await tasks.steer("t1", "more");
+			expect(tasks.active().map((t) => t.status)).toEqual(["queued", "queued"]);
+			tasks.setScheduler(({ queued }) => queued.map((t) => t.id));
+			expect(tasks.get("t1")!.status).toBe("running");
+			expect((await session("t1", 2)).prompts[1]).toBe("more");
+		});
+
+		it("runs one more round when a listener asks for one while tasks are starting", async () => {
+			const { tasks, session } = setup({ maxConcurrent: 2 });
+			const alone = new Set<string>();
+			const rounds: string[][] = [];
+			// t1 runs alone: nothing else starts while it runs, also not in the round that starts it.
+			tasks.setScheduler(({ queued, running }) => {
+				rounds.push(queued.map((t) => t.id));
+				if (running.some((t) => alone.has(t.id))) return [];
+				const first = queued.find((t) => alone.has(t.id));
+				return first ? (running.length ? [] : [first.id]) : queued.map((t) => t.id);
+			});
+			alone.add("t1");
+			tasks.on("update", (t) => {
+				if (t.status === "running") tasks.schedule();
+			});
+			tasks.start(spec("a"));
+			tasks.start(spec("b"));
+			expect(tasks.list().map((t) => t.status)).toEqual(["running", "queued"]);
+			(await session("t1")).finish();
+			expect(tasks.get("t2")!.status).toBe("running");
+			await session("t2");
+			expect(rounds.length).toBeGreaterThan(2);
+		});
+
+		it("is not asked during shutdown", async () => {
+			const scheduler = vi.fn(() => [] as string[]);
+			const { tasks } = setup({ scheduler });
+			tasks.start(spec("a"));
+			const calls = scheduler.mock.calls.length;
+			await tasks.shutdown();
+			expect(scheduler.mock.calls.length).toBe(calls);
+			expect(tasks.list()).toEqual([]);
+		});
+	});
+
+	describe("requeue", () => {
+		it("puts a restored task that never ran back in the queue with its own prompt", async () => {
+			const a = setup({ maxConcurrent: 1 });
+			a.tasks.start(spec("a"));
+			a.tasks.start(spec("b"));
+			await a.session("t1");
+			const records = a.tasks.list().map(toRecord);
+
+			const b = setup();
+			b.tasks.restore(records, (t) => spec(t.title));
+			expect(b.tasks.list().map((t) => t.status)).toEqual(["interrupted", "interrupted"]);
+			expect(b.tasks.canContinue("t2")).toBe(false);
+			expect(b.tasks.requeue("t2")).toBe(true);
+			expect(b.tasks.get("t2")).toMatchObject({ status: "running", error: undefined, endedAt: undefined });
+			expect((await b.session("t2")).prompts).toEqual(["do b"]);
+			// Unknown, active, and tasks that ran are left alone.
+			expect(b.tasks.requeue("t9")).toBe(false);
+			expect(b.tasks.requeue("t2")).toBe(false);
+			(await b.session("t2")).finish();
+			await b.finishedCount(1);
+			expect(b.tasks.requeue("t2")).toBe(false);
+			expect(b.tasks.get("t2")!.status).toBe("done");
+		});
+
+		it("requeues a task cancelled in the queue, through the scheduler", async () => {
+			const { tasks, session, finishedCount } = setup({ maxConcurrent: 1 });
+			tasks.start(spec("a"));
+			tasks.start(spec("b"));
+			await tasks.cancel("t2", "agent");
+			await finishedCount(1);
+			let hold = true;
+			tasks.setScheduler(({ queued }) => (hold ? [] : queued.map((t) => t.id)));
+			(await session("t1")).finish();
+			await finishedCount(2);
+			expect(tasks.requeue("t2")).toBe(true);
+			expect(tasks.get("t2")).toMatchObject({ status: "queued", cancelledBy: undefined });
+			hold = false;
+			tasks.schedule();
+			expect((await session("t2")).prompts).toEqual(["do b"]);
+		});
 	});
 
 	it("steers a running task and continues a finished one", async () => {

@@ -55,6 +55,8 @@ export {
 } from "./core/scratchpad.ts";
 export {
 	isActive,
+	type QueueState,
+	type Scheduler,
 	TaskError,
 	TaskManager,
 	type TaskManagerEvents,

@@ -6,6 +6,7 @@ All notable changes to pi-offload are documented here. The format follows [Keep 
 
 ### Added
 
+- Queue control for SDK hosts. `tasks.setScheduler(fn)` lets the host decide which queued tasks start and in which order (hold the queue, pause single tasks, run one task alone), and `tasks.schedule()` asks again when the answer may have changed. `tasks.requeue(id)` puts a task that ended before its first run back in the queue, e.g. one that was still queued when the host stopped. Without a scheduler nothing changes: queued tasks start oldest first. See [docs/sdk.md](docs/sdk.md#controlling-the-queue).
 - `tasks.saved(id)` for SDK hosts: resolves once a task that just ended has committed its worktree changes. A task says `done` before that, so a diff or apply right away could find the branch empty.
 - SDK hosts get `offload.config()`, `offload.agents()` and `offload.doctor()`, and the public API exports `applyWorktree`, `listOffloadWorktrees`, `findAgent`, `formatAgentList`, `doctorReport` and `configReport`, so a host's own UI can show the settings, the agents and the doctor report and apply a worktree task.
 - Prompt template `/review-loop <change>`: a `worker` makes the change, a `reviewer` reviews it, and P0 or P1 findings go back to the same worker, for at most three rounds.

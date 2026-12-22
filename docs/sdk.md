@@ -95,6 +95,8 @@ pi's MCP extension reads `mcp.json` from `getAgentDir()`, the directory in `PI_C
 | `idle()`                                    | Resolves when nothing is queued or running.                                                                                                                       |
 | `saved(id)`                                 | Resolves when a task that just ended has saved its state. Its status says `done` before its worktree changes are committed: wait for this before a diff or apply. |
 | `configure({ maxConcurrent, maxRetained })` | Change limits at runtime.                                                                                                                                         |
+| `requeue(id)`                               | Puts a task that ended before its first run back in the queue with its own prompt, e.g. one that was still queued when the host stopped. `false` otherwise.       |
+| `setScheduler(fn)`, `schedule()`            | Decide which queued tasks start and in which order, and ask again when the answer may have changed. See [Controlling the queue](#controlling-the-queue).          |
 | `shutdown()`                                | Lets tasks that just ended save their state (worktree commit, `finished`), then aborts the rest, disposes all sessions, releases worktrees and forgets all tasks. |
 
 `by` is `"user"` (default) or `"agent"`. A `"user"` steer leaves a note for the main agent, and a task cancelled by `"user"` is reported without starting a main-agent turn.
@@ -122,6 +124,25 @@ Other extensions get the same events through `pi.events` (names in `OFFLOAD_EVEN
 | `offload:stalled`                                                           | `{ task, reason }`                                                              |
 | `offload:usage`                                                             | `{ task: id, provider, model, usage }`                                          |
 | `offload:note`                                                              | `{ entry, deliveredTo }` (a scratchpad entry and the running tasks that got it) |
+
+### Controlling the queue
+
+By default queued tasks start oldest first as slots free up. A scheduler lets the host decide instead: hold the whole queue while something else must finish, keep single tasks paused, change the order, or let one task run alone.
+
+```ts
+const paused = new Set<string>();
+let hold = false;
+
+offload.tasks.setScheduler(({ queued, running, free }) => {
+	if (hold) return [];
+	return queued.filter((task) => !paused.has(task.id)).map((task) => task.id);
+});
+
+paused.delete("t4");
+offload.tasks.schedule(); // the answer changed: ask again
+```
+
+The scheduler gets the queued tasks (oldest first), the running tasks and the number of free slots, and returns the ids to start now, in start order. The manager starts them until the slots are full and ignores ids of tasks that are not queued. A task that is left out stays queued; it is offered again when a task is added, continued or ends, after `configure`, and when you call `schedule()`. First runs and continuations (`steer` on a finished task) both go through it. The scheduler is called only while a task is queued and a slot is free, never during `shutdown`, and must not throw. `setScheduler(undefined)` goes back to oldest first. `TaskManagerOptions.scheduler` sets one from the start when you build a `TaskManager` yourself.
 
 ## A task
 
