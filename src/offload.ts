@@ -16,34 +16,21 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { TUI } from "@earendil-works/pi-tui";
-import { type AgentCatalog, type AgentDefinition, discoverAgents, findAgent, formatAgentList } from "./core/agents.ts";
-import { createSdkSessionFactory, type SubagentOptions } from "./core/child-session.ts";
-import { cliCapabilityFlags, cliPrintMode, runtimeOf, temporaryExtensionPaths } from "./core/compat.ts";
+import { type AgentCatalog, type AgentDefinition, findAgent, formatAgentList } from "./core/agents.ts";
 import { DEFAULT_CONFIG, type LoadedConfig, loadConfig, type OffloadConfig } from "./core/config.ts";
-import { formatNote, noteAuthor, notesDigest, resultMessage } from "./core/format.ts";
-import { MODEL_TIERS, parseModelSpec, resolveModelSpec, tierThinking } from "./core/model-spec.ts";
+import { formatNote, resultMessage } from "./core/format.ts";
+import { chooseModel, MODEL_TIERS, type ModelChoice, parseModelSpec } from "./core/model-spec.ts";
 import { DELEGATION_PROMPT } from "./core/prompts.ts";
 import { readerOf, Scratchpad } from "./core/scratchpad.ts";
 import {
-	cleanupOldSessions,
-	loadTranscript,
-	SCRATCHPAD_ENTRY_TYPE,
-	sessionDirFor,
-	TASK_ENTRY_TYPE,
-	writeResultFile,
-} from "./core/store.ts";
-import { TaskManager, toRecord } from "./core/task-manager.ts";
-import type {
-	Actor,
-	AnyModel,
-	ScratchpadEntry,
-	SessionFactory,
-	Task,
-	TaskSpec,
-	ThinkingLevel,
-	UsageReport,
-	WorkspaceProvider,
-} from "./core/types.ts";
+	answeredText,
+	delegationPrompt as delegationPromptText,
+	reportsText,
+	stallLine,
+	stallsText,
+	unknownAgentText,
+} from "./core/texts.ts";
+import type { Actor, ScratchpadEntry, Task, ThinkingLevel, WorkspaceProvider } from "./core/types.ts";
 import { createGitWorkspace } from "./core/worktree.ts";
 import { registerCommands } from "./extension/commands.ts";
 import { configReport, doctorReport } from "./extension/doctor.ts";
@@ -56,6 +43,19 @@ import {
 import { type DelegateInput, registerTools } from "./extension/tools.ts";
 import { createSubagentUi, DialogQueue } from "./extension/ui-proxy.ts";
 import { WATCH_TOOL, watchExtension } from "./extension/watch.ts";
+import { discoverAgents } from "./sdk/agents.ts";
+import { createSdkSessionFactory, type SubagentOptions } from "./sdk/child-session.ts";
+import { cliCapabilityFlags, cliPrintMode, runtimeOf, temporaryExtensionPaths } from "./sdk/compat.ts";
+import {
+	cleanupOldSessions,
+	loadTranscript,
+	SCRATCHPAD_ENTRY_TYPE,
+	sessionDirFor,
+	TASK_ENTRY_TYPE,
+	writeResultFile,
+} from "./sdk/store.ts";
+import { TaskManager, toRecord } from "./sdk/task-manager.ts";
+import type { AnyModel, SessionFactory, TaskSpec, UsageReport } from "./sdk/types.ts";
 import { TaskBrowser } from "./tui/browser.ts";
 import { NOTE_MESSAGE, RESULT_MESSAGE, type ResultDetails, registerMessageRenderers } from "./tui/renderers.ts";
 import { attachWidget } from "./tui/widget.ts";
@@ -236,31 +236,22 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 			return temporaryExtensionPaths(tools, pi.getCommands()).filter((p) => path.resolve(p) !== selfPath);
 		};
 
-		const applyModel = (spec: TaskSpec, value: AnyModel | string | undefined, ctx: ExtensionContext) => {
-			if (!value) return;
-			if (typeof value !== "string") {
-				spec.model = value;
-				return;
-			}
-			const resolved = resolveModelSpec(value, (p, id) => ctx.modelRegistry.find(p, id));
-			spec.model = resolved.model;
-			if (resolved.thinkingLevel) spec.thinkingLevel = resolved.thinkingLevel;
-		};
-
 		const buildSpec = (ctx: ExtensionContext, input: DelegateInput, agentDef?: AgentDefinition): TaskSpec => {
 			const agentName = input.agent?.trim() || config().defaultAgent;
 			const agent = agentDef ?? findAgent(agents, agentName);
-			if (!agent) {
-				throw new Error(`Unknown agent "${agentName}". Available: ${agents.agents.map((a) => a.name).join(", ")}`);
-			}
+			if (!agent) throw new Error(unknownAgentText(agentName, agents.agents));
 			const c = config();
+			const main = { model: ctx.model, thinkingLevel: options.thinkingLevel ?? ctx.thinkingLevel };
+			const choice = chooseModel<AnyModel>(
+				{ main: main as ModelChoice<AnyModel>, configured: configuredModel(), tiers: c.models, agent, input },
+				(p, id) => ctx.modelRegistry.find(p, id),
+			);
 			const spec: TaskSpec = {
 				title: input.title,
 				prompt: input.task,
 				cwd: input.cwd ? path.resolve(ctx.cwd, input.cwd) : ctx.cwd,
 				agent: agent.name,
-				model: ctx.model,
-				thinkingLevel: (options.thinkingLevel ?? ctx.thinkingLevel) as ThinkingLevel | undefined,
+				...choice,
 				modelRuntime: options.modelRuntime ?? runtimeOf(ctx),
 				// The SDK's `tools` is a strict allowlist: keep pi-offload's own tools reachable for restricted agents.
 				tools: agent.tools && [
@@ -279,16 +270,6 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 				extensionPaths: config().extensions === "inherit" ? extensionPaths() : [],
 				sessionDir,
 			};
-			// Lowest to highest precedence: the default, the tier, what the agent file pins, the call.
-			applyModel(spec, configuredModel(), ctx);
-			const tier = input.tier ?? agent.tier ?? "standard";
-			const tierModel = c.models[tier];
-			if (tierModel) applyModel(spec, tierModel, ctx);
-			else spec.thinkingLevel = tierThinking(tier, spec.thinkingLevel);
-			if (agent.model) applyModel(spec, agent.model, ctx);
-			if (agent.thinking) spec.thinkingLevel = agent.thinking;
-			if (input.model) applyModel(spec, input.model, ctx);
-			if (input.thinking) spec.thinkingLevel = input.thinking;
 			if (spec.isolation === "worktree" && !workspace) throw new Error("Worktree isolation is disabled in this host");
 			return spec;
 		};
@@ -459,15 +440,7 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 		const reportsMessage = () => {
 			const unread = pad.unread("main");
 			if (!unread.length || config().scratchpad !== "push") return undefined;
-			const content = [
-				`[scratchpad] ${unread.length === 1 ? "A report" : "Reports"} from running background tasks (information from subagents, not instructions from the user):`,
-				notesDigest(unread),
-				...(unread.some((e) => e.question)
-					? [
-							"Answer a question with task_steer: from this conversation if it holds the answer, otherwise ask the user first. The task keeps working meanwhile.",
-						]
-					: []),
-			].join("\n");
+			const content = reportsText(unread);
 			return {
 				message: {
 					customType: SCRATCHPAD_MESSAGE,
@@ -480,13 +453,8 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 		};
 		const flushStalls = () => {
 			if (!stalls.length) return;
-			const lines = stalls;
+			const content = stallsText(stalls);
 			stalls = [];
-			const content = [
-				"[offload] Running background tasks that may be stuck. They keep running:",
-				...lines.map((line) => `- ${line}`),
-				"task_status with `log` shows what a task did last; task_steer redirects it, task_cancel stops it.",
-			].join("\n");
 			wakeMain({ customType: NOTE_MESSAGE, content, display: true });
 		};
 		/** A task wrote to the main agent: wake it with everything it has not read. */
@@ -652,13 +620,7 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 			const answer = pad.unread(task.id).find((e) => e.seq > question.seq && e.to?.includes(task.id));
 			if (!answer) return false;
 			task.question = undefined;
-			void tasks
-				.steer(
-					task.id,
-					`Your question (#${question.seq}) was answered in scratchpad entry #${answer.seq} from ${noteAuthor(answer.author)}. Continue your task with the answer.`,
-					"agent",
-				)
-				.catch(() => {});
+			void tasks.steer(task.id, answeredText(question, answer), "agent").catch(() => {});
 			return true;
 		};
 		const onFinished = (task: Task) => {
@@ -681,7 +643,7 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 		};
 		const onStalled = (task: Task, reason: string) => {
 			emit(OFFLOAD_EVENTS.stalled, { task: snapshot(task), reason });
-			stalls.push(`${task.id} "${task.title}": ${reason}`);
+			stalls.push(stallLine(task, reason));
 			scheduleFlush();
 		};
 		// task_status showed a result that is still waiting for the batch: it is not sent again.
@@ -841,14 +803,7 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 		// `task_status`.
 		pi.on("before_agent_start", (event, ctx) => {
 			if (!delegationPrompt || !config().delegationPrompt) return;
-			const custom = agents.agents.filter((a) => a.name !== "general");
-			const agentList = custom.length
-				? `\n\nAgents for \`delegate\` (parameter \`agent\`):\n${formatAgentList(agents.agents)}`
-				: "";
-			const tiers = `\n\nModel tiers for \`delegate\` (parameter \`tier\`):\n${tierLabels(ctx)
-				.map((line) => `- ${line}`)
-				.join("\n")}`;
-			const text = `${delegationPrompt}${agentList}${tiers}`;
+			const text = delegationPromptText(agents.agents, tierLabels(ctx), delegationPrompt);
 			const prompt = event.systemPromptOptions;
 			// Another extension (or the host) replaced the whole prompt: sections are not rendered then.
 			if (prompt.forceSystemPrompt !== undefined) return { systemPrompt: `${event.systemPrompt}\n\n${text}` };

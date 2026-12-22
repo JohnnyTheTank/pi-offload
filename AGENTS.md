@@ -11,7 +11,8 @@ pi-offload is a pi extension (TypeScript, ESM, Node 22.19+). It runs background 
 
 ## Layout
 
-- `src/core/`: no UI and no `ExtensionAPI`. The task manager, subagent sessions, agents, config, worktrees, store, scratchpad, watch.
+- `src/core/`: works under every engine and imports no pi package (`test/boundaries.test.ts` checks it). Types, config, agent files, limits, texts, tool descriptions, worktrees, scratchpad, watch. What it needs from the machine goes through `WorkHost` (`host.ts`).
+- `src/sdk/`: the pi SDK engine: the task manager, subagent sessions, the store, model and package lookup. No UI and no `ExtensionAPI`.
 - `src/extension/`: tools, commands, doctor, the scratchpad extension and the `watch` tool, using `ExtensionAPI`.
 - `src/tui/`: the task browser, widget and renderers.
 - `src/offload.ts`: wires everything together. `src/index.ts`: the public API.
@@ -23,5 +24,5 @@ pi-offload is a pi extension (TypeScript, ESM, Node 22.19+). It runs background 
 - Relative imports use the `.ts` extension; `tsc` rewrites them for `dist/`.
 - Every call into pi from a timer or task event must survive a disposed session (see `safe()` in `src/offload.ts`).
 - Tests use pi-ai's faux provider and need no network. Don't add tests that call real models; those belong in `test/live/`.
-- `private` pi internals are read only in `src/core/compat.ts`.
+- `private` pi internals are read only in `src/sdk/compat.ts`.
 - Code, comments and docs are in English. Update `CHANGELOG.md` and the docs with user-visible changes.

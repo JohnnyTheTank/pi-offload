@@ -2,8 +2,7 @@
  * Waiting without model calls: follow a file, or repeat a command, until a line matches, the
  * output changes, the time is up or someone ends the wait. The `watch` tool is built on this.
  */
-import { spawn } from "node:child_process";
-import fs from "node:fs";
+import { nodeHost, type OpenFile, type ShellResult, type WorkHost } from "./host.ts";
 
 export const WATCH_TIMEOUT_DEFAULT_S = 600;
 export const WATCH_TIMEOUT_MAX_S = 3600;
@@ -16,8 +15,6 @@ const LINE_MAX = 2000;
 const READ_CHUNK = 256 * 1024;
 /** Bytes read per look at the file; more is read on the next look. */
 const READ_PER_TICK = 4 * 1024 * 1024;
-/** Output kept from one run of a command (its end). */
-const COMMAND_OUTPUT_MAX = 64 * 1024;
 
 export type WatchEnd = "match" | "change" | "timeout" | "stopped" | "aborted";
 
@@ -35,6 +32,8 @@ export interface WatchLimits {
 	stopped?: Promise<string>;
 	/** After the first match, wait this long for more lines of the same burst. Default 400 ms. */
 	settleMs?: number;
+	/** The machine the file or command is on. Default: this one. */
+	host?: Pick<WorkHost, "open" | "shell">;
 }
 
 export interface WatchOutcome {
@@ -161,6 +160,7 @@ export async function watchFile(file: string, options: WatchFileOptions): Promis
 	const pollMs = options.pollMs ?? 250;
 	const settleMs = options.settleMs ?? 400;
 	const idleFlushMs = options.idleFlushMs ?? 2000;
+	const host = options.host ?? nodeHost;
 	const wait = waiter(options);
 	const found = collector(options.pattern);
 	const notes: string[] = [];
@@ -178,9 +178,9 @@ export async function watchFile(file: string, options: WatchFileOptions): Promis
 
 	/** Reads what is new. Returns true when more is waiting. */
 	const look = async (): Promise<boolean> => {
-		let handle: fs.promises.FileHandle;
+		let handle: OpenFile;
 		try {
-			handle = await fs.promises.open(file, "r");
+			handle = await host.open(file);
 		} catch {
 			if (existed) note("The file is gone; waiting for it to come back.");
 			else note("The file does not exist yet; waiting for it.");
@@ -191,7 +191,7 @@ export async function watchFile(file: string, options: WatchFileOptions): Promis
 			return false;
 		}
 		try {
-			const stat = await handle.stat();
+			const stat = { size: handle.size, ino: handle.id };
 			if (offset < 0) offset = options.fromStart ? 0 : stat.size;
 			if (ino !== undefined && stat.ino !== ino) {
 				note("The file was replaced (rotated); reading the new one from its start.");
@@ -207,12 +207,12 @@ export async function watchFile(file: string, options: WatchFileOptions): Promis
 			let position = offset + pending.length;
 			let budget = READ_PER_TICK;
 			while (position < stat.size && budget > 0) {
-				const chunk = Buffer.alloc(Math.min(READ_CHUNK, stat.size - position, budget));
-				const { bytesRead } = await handle.read(chunk, 0, chunk.length, position);
+				const chunk = await handle.read(position, Math.min(READ_CHUNK, stat.size - position, budget));
+				const bytesRead = chunk.length;
 				if (!bytesRead) break;
 				position += bytesRead;
 				budget -= bytesRead;
-				const data = Buffer.concat([pending, chunk.subarray(0, bytesRead)]);
+				const data = Buffer.concat([pending, chunk]);
 				// Split at bytes: a line break never sits inside a multi-byte character.
 				const lastBreak = data.lastIndexOf(0x0a);
 				if (lastBreak < 0) {
@@ -240,7 +240,7 @@ export async function watchFile(file: string, options: WatchFileOptions): Promis
 			}
 			return position < stat.size;
 		} finally {
-			await handle.close().catch(() => {});
+			await handle.close();
 		}
 	};
 
@@ -296,85 +296,6 @@ export interface WatchCommandOptions extends WatchLimits {
 	env?: NodeJS.ProcessEnv;
 }
 
-interface Run {
-	output: string;
-	code: number | null;
-	timedOut: boolean;
-}
-
-function runOnce(
-	command: string,
-	options: Pick<WatchCommandOptions, "cwd" | "env">,
-	onEnd: (fn: () => void) => () => void,
-	runTimeoutMs: number,
-): Promise<Run> {
-	return new Promise((resolve) => {
-		const group = process.platform !== "win32";
-		const child = spawn(command, {
-			cwd: options.cwd,
-			env: options.env ?? process.env,
-			shell: true,
-			detached: group, // its own process group, so a stop reaches what the shell started
-			stdio: ["ignore", "pipe", "pipe"],
-		});
-		let output = "";
-		let timedOut = false;
-		const take = (chunk: Buffer) => {
-			output += chunk.toString("utf8");
-			if (output.length > COMMAND_OUTPUT_MAX * 2) output = output.slice(-COMMAND_OUTPUT_MAX);
-		};
-		child.stdout?.on("data", take);
-		child.stderr?.on("data", take);
-		const kill = () => {
-			try {
-				if (group && child.pid) process.kill(-child.pid, "SIGKILL");
-				else child.kill("SIGKILL");
-			} catch {
-				// Already gone.
-			}
-		};
-		const timer = setTimeout(() => {
-			timedOut = true;
-			kill();
-		}, runTimeoutMs);
-		const release = onEnd(kill);
-		let settled = false;
-		const done = (code: number | null) => {
-			if (settled) return;
-			settled = true;
-			clearTimeout(timer);
-			release();
-			resolve({ output: output.slice(-COMMAND_OUTPUT_MAX), code, timedOut });
-		};
-		child.on("error", (err) => {
-			output += `\n${err.message}`;
-			done(null);
-		});
-		child.on("close", (code) => done(code));
-	});
-}
-
-/** One run of a shell command in its own process group. `stop` kills it. */
-export function runCommand(
-	command: string,
-	cwd: string,
-	timeoutMs: number,
-): { done: Promise<{ output: string; code: number | null; timedOut: boolean }>; stop: () => void } {
-	let kill: (() => void) | undefined;
-	const done = runOnce(
-		command,
-		{ cwd },
-		(fn) => {
-			kill = fn;
-			return () => {
-				kill = undefined;
-			};
-		},
-		timeoutMs,
-	);
-	return { done, stop: () => kill?.() };
-}
-
 /**
  * Run a shell command again and again until its output has a matching line or, without a
  * pattern, until its output or exit code differs from the first run.
@@ -382,10 +303,11 @@ export function runCommand(
 export async function watchCommand(command: string, options: WatchCommandOptions): Promise<WatchOutcome> {
 	const started = Date.now();
 	const runTimeoutMs = options.runTimeoutMs ?? 30_000;
+	const host = options.host ?? nodeHost;
 	const wait = waiter(options);
 	const notes: string[] = [];
-	let first: Run | undefined;
-	let last: Run | undefined;
+	let first: ShellResult | undefined;
+	let last: ShellResult | undefined;
 	let runs = 0;
 	let end: WatchEnd;
 	let found = collector(options.pattern);
@@ -396,7 +318,10 @@ export async function watchCommand(command: string, options: WatchCommandOptions
 				end = early.end;
 				break;
 			}
-			const run = await runOnce(command, options, wait.onEnd, runTimeoutMs);
+			const { done, stop } = host.shell(command, { cwd: options.cwd, env: options.env, timeoutMs: runTimeoutMs });
+			const release = wait.onEnd(stop);
+			const run = await done;
+			release();
 			const cut = wait.ended();
 			if (cut) {
 				end = cut.end;

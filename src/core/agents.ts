@@ -18,7 +18,7 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DefaultPackageManager, parseFrontmatter, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { parseFrontmatter } from "./frontmatter.ts";
 import { isModelTier, isThinkingLevel, MODEL_TIERS, type ModelTier } from "./model-spec.ts";
 import type { Isolation, ThinkingLevel } from "./types.ts";
 
@@ -240,17 +240,20 @@ function loadFiles(
 	return agents;
 }
 
+/** An installed package that may ship agents. Those of a `project` package need a trusted project. */
+export interface AgentPackage {
+	root: string;
+	scope: "user" | "project";
+}
+
 export interface DiscoverOptions {
 	agentDir: string;
 	cwd: string;
 	projectTrusted: boolean;
 	/** Home directory for `~/.agents/agents`. Default: the user's. */
 	homeDir?: string;
-	/**
-	 * Root directories of installed pi packages whose manifests may list agents. Default: the
-	 * packages pi has configured (user, and project when trusted). `[]` skips packages.
-	 */
-	packages?: { root: string; scope: "user" | "project" }[];
+	/** Root directories of installed packages whose manifests may list agents. Default: none. */
+	packages?: AgentPackage[];
 }
 
 /** Discovers built-in, package, user and (if trusted) project agents. */
@@ -265,8 +268,7 @@ export function discoverAgents(options: DiscoverOptions): AgentCatalog {
 		for (const agent of agents) byName.set(agent.name.toLowerCase(), agent);
 	};
 	add([...BUILTIN_AGENTS]);
-	const packages = options.packages ?? configuredPackages(options);
-	for (const pkg of packages) {
+	for (const pkg of options.packages ?? []) {
 		if (pkg.scope === "project" && !options.projectTrusted) continue;
 		const files = packageAgentFiles(pkg.root, diagnostics);
 		if (files.length) all.push(pkg.root);
@@ -314,22 +316,6 @@ function findGitRoot(start: string): string | undefined {
 		const parent = path.dirname(dir);
 		if (parent === dir) return undefined;
 		dir = parent;
-	}
-}
-
-/** The installed pi packages, as pi's settings list them. */
-function configuredPackages(options: DiscoverOptions): { root: string; scope: "user" | "project" }[] {
-	try {
-		const settingsManager = SettingsManager.create(options.cwd, options.agentDir, {
-			projectTrusted: options.projectTrusted,
-		});
-		const manager = new DefaultPackageManager({ cwd: options.cwd, agentDir: options.agentDir, settingsManager });
-		return manager
-			.listConfiguredPackages()
-			.filter((p) => p.installedPath)
-			.map((p) => ({ root: p.installedPath!, scope: p.scope }));
-	} catch {
-		return [];
 	}
 }
 

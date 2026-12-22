@@ -1,5 +1,5 @@
 /** Plain-text formatting of tasks, shared by tools, commands, the widget and SDK hosts. */
-import type { ScratchpadAuthor, ScratchpadEntry, Task, TaskStatus, VerifyResult } from "./types.ts";
+import type { ScratchpadAuthor, ScratchpadEntry, Task, TaskStatus, TranscriptEntry, VerifyResult } from "./types.ts";
 
 export function formatDuration(ms: number): string {
 	const s = Math.max(0, Math.round(ms / 1000));
@@ -245,4 +245,23 @@ export function notesDigest(entries: readonly ScratchpadEntry[], maxEntries = 40
 	const omitted = entries.length - out.length;
 	if (omitted > 0) out.unshift(`(${omitted} older entr${omitted === 1 ? "y" : "ies"} left out: use scratchpad_read)`);
 	return out.join("\n");
+}
+
+/** The last `n` transcript entries as plain text, for task_status. */
+export function transcriptTail(entries: readonly TranscriptEntry[], n: number): string {
+	return entries
+		.slice(-n)
+		.map((e) => {
+			switch (e.kind) {
+				case "tool":
+					return `[tool] ${e.name} ${e.summary}`.trim();
+				case "tool_result":
+					return `[${e.isError ? "error" : "result"}] ${oneLine(e.text, 200)}`;
+				case "assistant":
+					return `[assistant] ${oneLine(e.text, 400)}`;
+				default:
+					return `[${e.kind}] ${oneLine(e.text, 300)}`;
+			}
+		})
+		.join("\n");
 }

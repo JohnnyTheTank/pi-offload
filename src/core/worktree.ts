@@ -4,12 +4,10 @@
  * worktree directory is removed when the session is released, the branch only if it has no commits.
  * A checkout with uncommitted changes is snapshotted first, so the task starts from what the user sees.
  */
-import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { nodeHost, type ProgramResult, type WorkHost } from "./host.ts";
 import type { Task, WorkspaceProvider, WorktreeInfo } from "./types.ts";
 
 export const BRANCH_PREFIX = "offload/";
@@ -18,28 +16,20 @@ export class WorktreeError extends Error {
 	override name = "WorktreeError";
 }
 
-export interface GitResult {
-	stdout: string;
-	stderr: string;
-	code: number;
+export type GitResult = ProgramResult;
+
+export function git(
+	cwd: string,
+	args: string[],
+	env?: Record<string, string>,
+	host: WorkHost = nodeHost,
+): Promise<GitResult> {
+	return host.run(["git", ...args], { cwd, env });
 }
 
-export function git(cwd: string, args: string[], env?: NodeJS.ProcessEnv): Promise<GitResult> {
-	return new Promise((resolve) => {
-		execFile(
-			"git",
-			args,
-			{ cwd, maxBuffer: 16 * 1024 * 1024, env: env ? { ...process.env, ...env } : process.env },
-			(error, stdout, stderr) => {
-				const code = error ? (typeof error.code === "number" ? error.code : 1) : 0;
-				resolve({ stdout: String(stdout), stderr: String(stderr) || (error && code !== 0 ? error.message : ""), code });
-			},
-		);
-	});
-}
-
-async function gitOk(cwd: string, args: string[], env?: NodeJS.ProcessEnv): Promise<string> {
-	const r = await git(cwd, args, env);
+/** Runs git and returns its output; a failure throws with what git said. */
+async function gitOk(host: WorkHost, cwd: string, args: string[], env?: Record<string, string>): Promise<string> {
+	const r = await git(cwd, args, env, host);
 	if (r.code !== 0) throw new WorktreeError(`git ${args.join(" ")} failed: ${r.stderr.trim() || `exit ${r.code}`}`);
 	return r.stdout.trim();
 }
@@ -52,25 +42,29 @@ const FALLBACK_IDENTITY = ["-c", "user.name=pi-offload", "-c", "user.email=pi-of
  * ignored files left out, or undefined for a clean checkout. It is built in a temporary index (a copy
  * of the real one, for its file stat cache), so the user's index, stash and branch stay untouched.
  */
-export async function snapshotCommit(repoRoot: string, label: string): Promise<string | undefined> {
-	const status = await git(repoRoot, ["status", "--porcelain", "--untracked-files=all"]);
+export async function snapshotCommit(
+	repoRoot: string,
+	label: string,
+	host: WorkHost = nodeHost,
+): Promise<string | undefined> {
+	const status = await git(repoRoot, ["status", "--porcelain", "--untracked-files=all"], undefined, host);
 	if (status.code !== 0 || !status.stdout.trim()) return undefined;
-	const dir = await mkdtemp(path.join(os.tmpdir(), "pi-offload-index-"));
+	const dir = await host.tempDir("pi-offload-index-");
 	try {
 		const tmpIndex = path.join(dir, "index");
-		const realIndex = path.resolve(repoRoot, await gitOk(repoRoot, ["rev-parse", "--git-path", "index"]));
-		if (existsSync(realIndex)) await copyFile(realIndex, tmpIndex);
+		const realIndex = path.resolve(repoRoot, await gitOk(host, repoRoot, ["rev-parse", "--git-path", "index"]));
+		if (await host.exists(realIndex)) await host.copyFile(realIndex, tmpIndex);
 		const env = { GIT_INDEX_FILE: tmpIndex };
-		await gitOk(repoRoot, ["add", "-A"], env);
-		const tree = await gitOk(repoRoot, ["write-tree"], env);
+		await gitOk(host, repoRoot, ["add", "-A"], env);
+		const tree = await gitOk(host, repoRoot, ["write-tree"], env);
 		const args = ["commit-tree", tree, "-p", "HEAD", "-m", `offload snapshot: uncommitted changes for ${label}`];
-		let r = await git(repoRoot, args);
+		let r = await git(repoRoot, args, undefined, host);
 		if (r.code !== 0 && /user\.(name|email)|identity/i.test(r.stderr))
-			r = await git(repoRoot, [...FALLBACK_IDENTITY, ...args]);
+			r = await git(repoRoot, [...FALLBACK_IDENTITY, ...args], undefined, host);
 		if (r.code !== 0) throw new WorktreeError(`snapshot of uncommitted changes failed: ${r.stderr.trim()}`);
 		return r.stdout.trim();
 	} finally {
-		await rm(dir, { recursive: true, force: true });
+		await host.remove(dir);
 	}
 }
 
@@ -79,15 +73,15 @@ export async function snapshotCommit(repoRoot: string, label: string): Promise<s
  * working tree changes: no commit, no index, no merge. All or nothing: if a change does not fit,
  * nothing is written and the error says how to apply it with conflict markers instead.
  */
-export async function applyWorktree(info: WorktreeInfo): Promise<{ files: string[] }> {
-	const names = await gitOk(info.repoRoot, ["diff", "--name-only", info.base, info.branch]);
+export async function applyWorktree(info: WorktreeInfo, host: WorkHost = nodeHost): Promise<{ files: string[] }> {
+	const names = await gitOk(host, info.repoRoot, ["diff", "--name-only", info.base, info.branch]);
 	const files = names ? names.split("\n") : [];
 	if (!files.length) throw new WorktreeError(`Branch ${info.branch} has no changes against its base`);
-	const dir = await mkdtemp(path.join(os.tmpdir(), "pi-offload-apply-"));
+	const dir = await host.tempDir("pi-offload-apply-");
 	try {
 		const patch = path.join(dir, "task.patch");
-		await gitOk(info.repoRoot, ["diff", "--binary", `--output=${patch}`, info.base, info.branch]);
-		const r = await git(info.repoRoot, ["apply", "--whitespace=nowarn", patch]);
+		await gitOk(host, info.repoRoot, ["diff", "--binary", `--output=${patch}`, info.base, info.branch]);
+		const r = await git(info.repoRoot, ["apply", "--whitespace=nowarn", patch], undefined, host);
 		if (r.code !== 0) {
 			throw new WorktreeError(
 				`The changes do not apply cleanly, so nothing was changed:\n${r.stderr.trim()}\n` +
@@ -96,7 +90,7 @@ export async function applyWorktree(info: WorktreeInfo): Promise<{ files: string
 		}
 		return { files };
 	} finally {
-		await rm(dir, { recursive: true, force: true });
+		await host.remove(dir);
 	}
 }
 
@@ -123,30 +117,38 @@ export interface GitWorkspaceOptions {
 	baseDir?: string;
 	/** Run git hooks on commit. Default false: the work must be kept even if a hook fails. */
 	runHooks?: boolean;
+	/** The machine the repository is on. Default: this one. */
+	host?: WorkHost;
 }
 
 export function createGitWorkspace(options: GitWorkspaceOptions = {}): WorkspaceProvider {
+	const host = options.host ?? nodeHost;
 	const commitAll = async (task: Readonly<Task>, info: WorktreeInfo, message: string): Promise<void> => {
-		if (!existsSync(info.path)) return;
-		await gitOk(info.path, ["add", "-A"]);
-		const status = await gitOk(info.path, ["status", "--porcelain"]);
+		if (!(await host.exists(info.path))) return;
+		await gitOk(host, info.path, ["add", "-A"]);
+		const status = await gitOk(host, info.path, ["status", "--porcelain"]);
 		if (!status) return;
 		const args = ["commit", "-q", "-m", message];
 		if (!options.runHooks) args.push("--no-verify");
-		let r = await git(info.path, args);
+		let r = await git(info.path, args, undefined, host);
 		if (r.code !== 0 && /user\.(name|email)|identity/i.test(r.stderr)) {
 			// No git identity configured: commit as pi-offload rather than lose the work.
-			r = await git(info.path, [...FALLBACK_IDENTITY, ...args]);
+			r = await git(info.path, [...FALLBACK_IDENTITY, ...args], undefined, host);
 		}
 		if (r.code !== 0) throw new WorktreeError(`commit in ${info.path} failed for ${task.id}: ${r.stderr.trim()}`);
 	};
 
 	const inspect = async (info: WorktreeInfo): Promise<WorktreeInfo> => {
-		const count = await git(info.repoRoot, ["rev-list", "--count", `${info.base}..${info.branch}`]);
+		const count = await git(info.repoRoot, ["rev-list", "--count", `${info.base}..${info.branch}`], undefined, host);
 		const commits = count.code === 0 ? Number(count.stdout.trim()) || 0 : 0;
 		let diffstat: string | undefined;
 		if (commits) {
-			const stat = await git(info.repoRoot, ["diff", "--stat", "--stat-width=100", `${info.base}...${info.branch}`]);
+			const stat = await git(
+				info.repoRoot,
+				["diff", "--stat", "--stat-width=100", `${info.base}...${info.branch}`],
+				undefined,
+				host,
+			);
 			const lines = stat.stdout.trimEnd().split("\n");
 			diffstat =
 				lines.length > 25
@@ -158,30 +160,31 @@ export function createGitWorkspace(options: GitWorkspaceOptions = {}): Workspace
 
 	return {
 		async acquire(task, cwd, existing) {
-			const top = await git(cwd, ["rev-parse", "--show-toplevel"]);
+			const top = await git(cwd, ["rev-parse", "--show-toplevel"], undefined, host);
 			if (top.code !== 0) {
 				throw new WorktreeError(`Worktree isolation needs a git repository, and ${cwd} is not inside one`);
 			}
 			const repoRoot = top.stdout.trim();
 			const rel = path.relative(repoRoot, path.resolve(cwd));
-			if (existing && !existing.removed && existsSync(existing.path)) {
+			if (existing && !existing.removed && (await host.exists(existing.path))) {
 				return { cwd: path.join(existing.path, rel), info: existing };
 			}
-			const head = await git(repoRoot, ["rev-parse", "HEAD"]);
+			const head = await git(repoRoot, ["rev-parse", "HEAD"], undefined, host);
 			if (head.code !== 0) throw new WorktreeError("Worktree isolation needs at least one commit in the repository");
 			// A new worktree starts from what the user sees, uncommitted changes included.
 			const snapshot = existing ? undefined : await snapshotCommit(repoRoot, task.id);
 			const base = existing?.base ?? snapshot ?? head.stdout.trim();
 			const branch =
 				existing?.branch ?? `${BRANCH_PREFIX}${task.id}-${slugify(task.title)}-${randomBytes(2).toString("hex")}`;
-			const root = worktreeRoot(repoRoot, options.baseDir);
-			await mkdir(root, { recursive: true });
+			const baseDir = options.baseDir ?? path.join(await host.tempRoot(), "pi-offload-worktrees");
+			const root = worktreeRoot(repoRoot, baseDir);
+			await host.mkdir(root);
 			const wtPath = path.join(root, branch.slice(BRANCH_PREFIX.length).replace(/[/\\]/g, "-"));
 			const branchExists =
-				(await git(repoRoot, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`])).code === 0;
-			await git(repoRoot, ["worktree", "prune"]);
-			if (branchExists) await gitOk(repoRoot, ["worktree", "add", "-q", wtPath, branch]);
-			else await gitOk(repoRoot, ["worktree", "add", "-q", "-b", branch, wtPath, base]);
+				(await git(repoRoot, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], undefined, host)).code === 0;
+			await git(repoRoot, ["worktree", "prune"], undefined, host);
+			if (branchExists) await gitOk(host, repoRoot, ["worktree", "add", "-q", wtPath, branch]);
+			else await gitOk(host, repoRoot, ["worktree", "add", "-q", "-b", branch, wtPath, base]);
 			const info: WorktreeInfo = { repoRoot, path: wtPath, branch, base, commits: existing?.commits ?? 0 };
 			if (snapshot || existing?.snapshot) info.snapshot = true;
 			return { cwd: path.join(wtPath, rel), info };
@@ -201,9 +204,9 @@ export function createGitWorkspace(options: GitWorkspaceOptions = {}): Workspace
 				return info;
 			}
 			const checked = await inspect(info);
-			if (existsSync(info.path)) await gitOk(info.repoRoot, ["worktree", "remove", "--force", info.path]);
-			await git(info.repoRoot, ["worktree", "prune"]);
-			if (!checked.commits) await git(info.repoRoot, ["branch", "-D", info.branch]);
+			if (await host.exists(info.path)) await gitOk(host, info.repoRoot, ["worktree", "remove", "--force", info.path]);
+			await git(info.repoRoot, ["worktree", "prune"], undefined, host);
+			if (!checked.commits) await git(info.repoRoot, ["branch", "-D", info.branch], undefined, host);
 			return { ...checked, removed: true };
 		},
 	};
@@ -215,8 +218,8 @@ export interface OffloadWorktree {
 }
 
 /** Worktrees of this repository on offload/ branches, for the doctor and cleanup. */
-export async function listOffloadWorktrees(cwd: string): Promise<OffloadWorktree[]> {
-	const r = await git(cwd, ["worktree", "list", "--porcelain"]);
+export async function listOffloadWorktrees(cwd: string, host: WorkHost = nodeHost): Promise<OffloadWorktree[]> {
+	const r = await git(cwd, ["worktree", "list", "--porcelain"], undefined, host);
 	if (r.code !== 0) return [];
 	const result: OffloadWorktree[] = [];
 	for (const block of r.stdout.split("\n\n")) {

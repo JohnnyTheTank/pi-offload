@@ -2,8 +2,8 @@ import type { Theme } from "@earendil-works/pi-coding-agent";
 import { type TUI, visibleWidth } from "@earendil-works/pi-tui";
 import { describe, expect, it, vi } from "vitest";
 import { Scratchpad } from "../src/core/scratchpad.ts";
-import { TaskManager } from "../src/core/task-manager.ts";
-import type { SubagentEvent, SubagentHandle } from "../src/core/types.ts";
+import { TaskManager } from "../src/sdk/task-manager.ts";
+import type { SubagentEvent, SubagentHandle } from "../src/sdk/types.ts";
 import { TaskBrowser, transcriptLines } from "../src/tui/browser.ts";
 
 const theme = { fg: (_c: string, s: string) => s, bold: (s: string) => s } as unknown as Theme;

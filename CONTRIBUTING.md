@@ -32,7 +32,7 @@ You need Node 22.19 or later and git. The tests use pi-ai's faux provider, tempo
 
 ## Working on the code
 
-- [docs/architecture.md](docs/architecture.md) explains the layout. `src/core` must stay free of UI and `ExtensionAPI` code.
+- [docs/architecture.md](docs/architecture.md) explains the layout. `src/core` must not import any pi package; `src/sdk` must stay free of UI and `ExtensionAPI` code.
 - Add a test with every behaviour change. The extension and capability tests in `test/` show how to drive a real pi session with the faux provider.
 - Keep `src/core` coverage above the thresholds in `vitest.config.ts`.
 - Code, comments and docs are in English. Write docs in plain, short sentences.

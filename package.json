@@ -35,6 +35,10 @@
 			"types": "./dist/index.d.ts",
 			"import": "./dist/index.js"
 		},
+		"./core": {
+			"types": "./dist/core/index.d.ts",
+			"import": "./dist/core/index.js"
+		},
 		"./package.json": "./package.json"
 	},
 	"files": [
@@ -81,11 +85,25 @@
 		"demo:web:mock": "PI_OFFLOAD_DEMO_FAUX=1 npm --prefix demo/web run dev",
 		"demo:reset": "git checkout -- demo/playground && git clean -fdq demo/playground"
 	},
+	"dependencies": {
+		"yaml": "^2.9.1"
+	},
 	"peerDependencies": {
 		"@earendil-works/pi-ai": "*",
 		"@earendil-works/pi-coding-agent": "*",
 		"@earendil-works/pi-tui": "*",
 		"typebox": "*"
+	},
+	"peerDependenciesMeta": {
+		"@earendil-works/pi-ai": {
+			"optional": true
+		},
+		"@earendil-works/pi-coding-agent": {
+			"optional": true
+		},
+		"@earendil-works/pi-tui": {
+			"optional": true
+		}
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^2.6.11",

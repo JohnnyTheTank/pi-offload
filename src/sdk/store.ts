@@ -7,8 +7,8 @@ import { readdir, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { summarizeArgs, textOf } from "./child-session.ts";
-import type { Task, TranscriptEntry } from "./types.ts";
+import { summarizeArgs, textOf } from "../core/messages.ts";
+import type { Task, TranscriptEntry } from "../core/types.ts";
 
 /** Custom session entry type that stores task records in the main session. */
 export const TASK_ENTRY_TYPE = "offload-task";

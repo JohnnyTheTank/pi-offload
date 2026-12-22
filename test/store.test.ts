@@ -3,8 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { cleanupOldSessions, loadTranscript, sessionDirFor, writeResultFile } from "../src/core/store.ts";
 import type { Task } from "../src/core/types.ts";
+import { cleanupOldSessions, loadTranscript, sessionDirFor, writeResultFile } from "../src/sdk/store.ts";
 
 describe("store", () => {
 	let dir: string;

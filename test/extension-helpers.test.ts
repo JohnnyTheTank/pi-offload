@@ -1,9 +1,9 @@
 import path from "node:path";
 import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
-import { cliCapabilityFlags, cliPrintMode, runtimeOf, temporaryExtensionPaths } from "../src/core/compat.ts";
 import type { Task } from "../src/core/types.ts";
 import { createSubagentUi, DialogQueue } from "../src/extension/ui-proxy.ts";
+import { cliCapabilityFlags, cliPrintMode, runtimeOf, temporaryExtensionPaths } from "../src/sdk/compat.ts";
 
 describe("subagent UI proxy", () => {
 	const task = { id: "t2", title: "Deploy" } as Task;

@@ -12,18 +12,10 @@ export {
 	type AgentCatalog,
 	type AgentDefinition,
 	BUILTIN_AGENTS,
-	discoverAgents,
 	findAgent,
 	formatAgentList,
 	parseAgentFile,
 } from "./core/agents.ts";
-export {
-	cliBuiltinExtensions,
-	createSdkSessionFactory,
-	isOffloadExtension,
-	type SubagentOptions,
-	wrapSession,
-} from "./core/child-session.ts";
 export {
 	ConfigSchema,
 	DEFAULT_CONFIG,
@@ -43,7 +35,7 @@ export {
 	taskDetail,
 	taskLine,
 } from "./core/format.ts";
-export { parseModelSpec, resolveModelSpec, THINKING_LEVELS } from "./core/model-spec.ts";
+export { parseModelSpec, THINKING_LEVELS } from "./core/model-spec.ts";
 export { DELEGATION_PROMPT, SUBAGENT_PROMPT } from "./core/prompts.ts";
 export {
 	Scratchpad,
@@ -53,31 +45,16 @@ export {
 	type ScratchpadSubscriber,
 	type ScratchpadWrite,
 } from "./core/scratchpad.ts";
-export {
-	isActive,
-	type QueueState,
-	type Scheduler,
-	TaskError,
-	TaskManager,
-	type TaskManagerEvents,
-	type TaskManagerOptions,
-	toRecord,
-} from "./core/task-manager.ts";
 export type {
 	Actor,
 	Isolation,
 	ScratchpadAuthor,
 	ScratchpadEntry,
-	SessionFactory,
-	SubagentEvent,
-	SubagentHandle,
 	Task,
-	TaskSpec,
 	TaskStatus,
 	TaskUsage,
 	ThinkingLevel,
 	TranscriptEntry,
-	UsageReport,
 	WorkspaceProvider,
 	WorktreeInfo,
 } from "./core/types.ts";
@@ -106,6 +83,26 @@ export {
 } from "./extension/scratchpad.ts";
 export { WATCH_TOOL, type WatchExtensionOptions, watchExtension } from "./extension/watch.ts";
 export { createOffload, OFFLOAD_EVENTS, type Offload, type OffloadOptions } from "./offload.ts";
+export { discoverAgents } from "./sdk/agents.ts";
+export {
+	cliBuiltinExtensions,
+	createSdkSessionFactory,
+	isOffloadExtension,
+	type SubagentOptions,
+	wrapSession,
+} from "./sdk/child-session.ts";
+export { resolveModelSpec } from "./sdk/models.ts";
+export {
+	isActive,
+	type QueueState,
+	type Scheduler,
+	TaskError,
+	TaskManager,
+	type TaskManagerEvents,
+	type TaskManagerOptions,
+	toRecord,
+} from "./sdk/task-manager.ts";
+export type { SessionFactory, SubagentEvent, SubagentHandle, TaskSpec, UsageReport } from "./sdk/types.ts";
 
 /** One offload instance per pi session. */
 export default function piOffload(pi: ExtensionAPI): void {

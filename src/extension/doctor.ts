@@ -4,8 +4,8 @@ import path from "node:path";
 import { getAgentDir, VERSION } from "@earendil-works/pi-coding-agent";
 import type { AgentCatalog } from "../core/agents.ts";
 import type { LoadedConfig } from "../core/config.ts";
-import { isActive, type TaskManager } from "../core/task-manager.ts";
 import { git, listOffloadWorktrees } from "../core/worktree.ts";
+import { isActive, type TaskManager } from "../sdk/task-manager.ts";
 
 export interface DoctorInput {
 	cwd: string;

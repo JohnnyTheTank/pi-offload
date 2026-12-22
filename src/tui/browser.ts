@@ -28,8 +28,8 @@ import {
 	usageLine,
 } from "../core/format.ts";
 import type { Scratchpad } from "../core/scratchpad.ts";
-import { isActive, type TaskManager } from "../core/task-manager.ts";
 import type { Task, TranscriptEntry } from "../core/types.ts";
+import { isActive, type TaskManager } from "../sdk/task-manager.ts";
 import { statusColor } from "./renderers.ts";
 
 type View = { kind: "list" } | { kind: "detail"; id: string } | { kind: "notes" };

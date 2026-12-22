@@ -5,7 +5,6 @@
  * extensions, the CLI's built-in extensions (MCP, codemode, tool search), skills and context files.
  * Only pi-offload itself is left out, so subagents cannot delegate again.
  */
-import { createHash } from "node:crypto";
 import {
 	type AgentSession,
 	type AgentSessionEvent,
@@ -22,8 +21,11 @@ import {
 	SessionManager,
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
-import { SUBAGENT_PROMPT, worktreePrompt } from "./prompts.ts";
-import type { SessionFactory, SubagentEvent, SubagentHandle, Task, TaskSpec, ThinkingLevel } from "./types.ts";
+import { STEER_REMINDER } from "../core/limits.ts";
+import { callKey, summarizeArgs, textOf } from "../core/messages.ts";
+import { SUBAGENT_PROMPT, worktreePrompt } from "../core/prompts.ts";
+import type { Task, ThinkingLevel } from "../core/types.ts";
+import type { SessionFactory, SubagentEvent, SubagentHandle, TaskSpec } from "./types.ts";
 
 export interface SubagentOptions {
 	/** pi's config directory. Default: `getAgentDir()` (`~/.pi/agent` or `PI_CODING_AGENT_DIR`). */
@@ -275,8 +277,7 @@ export function wrapSession(
 				.finally(done);
 		},
 		steer: async (raw) => {
-			// Without the reminder the final message tends to cover only the last instruction.
-			const text = `${raw}\n\n(Instruction added while you work. Your final message must still report on the whole task.)`;
+			const text = `${raw}\n\n${STEER_REMINDER}`;
 			if (session.isStreaming) {
 				await session.steer(text, undefined, { source: "extension" });
 				return true;
@@ -317,17 +318,6 @@ export function wrapSession(
 	};
 }
 
-/** Identifies a tool call by tool and arguments: equal keys are repeats of the same call. */
-export function callKey(tool: string, args: unknown): string {
-	let json: string;
-	try {
-		json = JSON.stringify(args) ?? "";
-	} catch {
-		json = String(args);
-	}
-	return createHash("sha1").update(tool).update("\0").update(json).digest("hex").slice(0, 16);
-}
-
 function contextPercent(session: AgentSession): number | undefined {
 	try {
 		const percent = session.getContextUsage()?.percent;
@@ -335,36 +325,4 @@ function contextPercent(session: AgentSession): number | undefined {
 	} catch {
 		return undefined;
 	}
-}
-
-/** Text of a message content (string or content blocks). */
-export function textOf(content: unknown): string {
-	if (typeof content === "string") return content.trim();
-	if (!Array.isArray(content)) return "";
-	return content
-		.filter((c): c is { type: "text"; text: string } => c?.type === "text" && typeof c.text === "string")
-		.map((c) => c.text)
-		.join("\n")
-		.trim();
-}
-
-/** Short human summary of tool arguments, e.g. a path or command. */
-export function summarizeArgs(args: unknown, tool?: string): string {
-	if (!args || typeof args !== "object") return "";
-	const a = args as Record<string, unknown>;
-	if (tool === "watch") {
-		// What it waits for: "logs/server.log /ERROR/" or "$ curl -sf …/health".
-		const target = typeof a.file === "string" ? a.file : typeof a.command === "string" ? `$ ${a.command}` : "a message";
-		const pattern = typeof a.pattern === "string" && a.pattern ? ` /${a.pattern}/` : "";
-		const line = `${target}${pattern}`.replace(/\s+/g, " ").trim();
-		return line.length > 80 ? `${line.slice(0, 79)}…` : line;
-	}
-	for (const key of ["command", "path", "file_path", "file", "pattern", "query", "url", "code"]) {
-		const value = a[key];
-		if (typeof value === "string") {
-			const line = value.replace(/\s+/g, " ").trim();
-			return line.length > 60 ? `${line.slice(0, 59)}…` : line;
-		}
-	}
-	return "";
 }

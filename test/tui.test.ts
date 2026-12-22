@@ -1,7 +1,7 @@
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
-import { TaskManager } from "../src/core/task-manager.ts";
-import type { SubagentHandle } from "../src/core/types.ts";
+import { TaskManager } from "../src/sdk/task-manager.ts";
+import type { SubagentHandle } from "../src/sdk/types.ts";
 import { registerMessageRenderers, statusColor, toolRenderers } from "../src/tui/renderers.ts";
 import { attachWidget } from "../src/tui/widget.ts";
 

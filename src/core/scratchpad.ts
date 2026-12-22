@@ -60,18 +60,7 @@ export class Scratchpad extends EventEmitter<ScratchpadEvents> {
 	}
 
 	write(author: ScratchpadAuthor, input: ScratchpadWrite): { entry: ScratchpadEntry; deliveredTo: string[] } {
-		const text = input.text.trim();
-		if (!text) throw new ScratchpadError("The entry is empty", "empty");
-		if (text.length > SCRATCHPAD_TEXT_MAX) {
-			throw new ScratchpadError(
-				`The entry has ${text.length} characters; the limit is ${SCRATCHPAD_TEXT_MAX}. Write the essentials, or put details in a file and point to it.`,
-				"too_long",
-			);
-		}
-		const topic = input.topic?.replace(/\s+/g, " ").trim().slice(0, SCRATCHPAD_TOPIC_MAX) || undefined;
-		const to = normalizeTargets(input.to);
-		const entry: ScratchpadEntry = { seq: this.last + 1, at: Date.now(), author, text, topic, to };
-		if (input.question) entry.question = true;
+		const entry = createEntry(this.last + 1, author, input);
 		this.entries.push(entry);
 		// The writer's cursor stays: older entries it has not seen stay unread (own ones never are).
 		const self = readerOf(author);
@@ -91,18 +80,12 @@ export class Scratchpad extends EventEmitter<ScratchpadEvents> {
 
 	/** Entries, oldest first. */
 	read(filter: ScratchpadFilter = {}): ScratchpadEntry[] {
-		const topic = filter.topic?.trim().toLowerCase();
-		let list = this.entries.filter(
-			(e) => (filter.since === undefined || e.seq > filter.since) && (!topic || e.topic?.toLowerCase() === topic),
-		);
-		if (filter.limit !== undefined && filter.limit >= 0) list = list.slice(Math.max(0, list.length - filter.limit));
-		return list;
+		return filterEntries(this.entries, filter);
 	}
 
 	/** Entries this reader has not seen, written by others and meant for everyone or for it. */
 	unread(reader: string): ScratchpadEntry[] {
-		const seen = this.seen(reader);
-		return this.entries.filter((e) => e.seq > seen && readerOf(e.author) !== reader && isFor(e, reader));
+		return unreadEntries(this.entries, this.seen(reader), reader);
 	}
 
 	seen(reader: string): number {
@@ -136,6 +119,50 @@ export class Scratchpad extends EventEmitter<ScratchpadEvents> {
 		this.cursors.clear();
 		this.subscribers.clear();
 	}
+}
+
+/** Builds entry number `seq`. Throws a `ScratchpadError` when the text is empty or too long. */
+export function createEntry(seq: number, author: ScratchpadAuthor, input: ScratchpadWrite): ScratchpadEntry {
+	const text = input.text.trim();
+	if (!text) throw new ScratchpadError("The entry is empty", "empty");
+	if (text.length > SCRATCHPAD_TEXT_MAX) {
+		throw new ScratchpadError(
+			`The entry has ${text.length} characters; the limit is ${SCRATCHPAD_TEXT_MAX}. Write the essentials, or put details in a file and point to it.`,
+			"too_long",
+		);
+	}
+	const topic = input.topic?.replace(/\s+/g, " ").trim().slice(0, SCRATCHPAD_TOPIC_MAX) || undefined;
+	const entry: ScratchpadEntry = { seq, at: Date.now(), author, text, topic, to: normalizeTargets(input.to) };
+	if (input.question) entry.question = true;
+	return entry;
+}
+
+/** The entries that match, oldest first. */
+export function filterEntries(entries: readonly ScratchpadEntry[], filter: ScratchpadFilter): ScratchpadEntry[] {
+	const topic = filter.topic?.trim().toLowerCase();
+	const list = entries.filter(
+		(e) => (filter.since === undefined || e.seq > filter.since) && (!topic || e.topic?.toLowerCase() === topic),
+	);
+	if (filter.limit === undefined || filter.limit < 0) return list;
+	return list.slice(Math.max(0, list.length - filter.limit));
+}
+
+/** Entries after number `seen`, written by others and meant for everyone or for this reader. */
+export function unreadEntries(entries: readonly ScratchpadEntry[], seen: number, reader: string): ScratchpadEntry[] {
+	return entries.filter((e) => e.seq > seen && readerOf(e.author) !== reader && isFor(e, reader));
+}
+
+/**
+ * The entry number a reader has seen after it was shown `shown`. A reader's cursor is a high-water
+ * mark: it moves only when nothing unread lies below what was shown.
+ */
+export function seenAfterReading(
+	shown: readonly ScratchpadEntry[],
+	unread: readonly ScratchpadEntry[],
+	filter: ScratchpadFilter,
+): number | undefined {
+	const covered = !filter.topic && (!unread[0] || (shown[0]?.seq ?? Infinity) <= unread[0].seq);
+	return covered ? shown.at(-1)?.seq : undefined;
 }
 
 /** Reader id of an author: the task id, "main" or "user". */

@@ -1,22 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { resultMessage } from "../src/core/format.ts";
-import {
-	TaskError,
-	TaskManager,
-	type TaskManagerOptions,
-	TIME_UP_MESSAGE,
-	toRecord,
-	WRAP_UP_MESSAGE,
-} from "../src/core/task-manager.ts";
-import type {
-	SubagentEvent,
-	SubagentHandle,
-	Task,
-	TaskSpec,
-	UsageReport,
-	WorkspaceProvider,
-	WorktreeInfo,
-} from "../src/core/types.ts";
+import { TIME_UP_MESSAGE, WRAP_UP_MESSAGE } from "../src/core/limits.ts";
+import type { Task, WorkspaceProvider, WorktreeInfo } from "../src/core/types.ts";
+import { TaskError, TaskManager, type TaskManagerOptions, toRecord } from "../src/sdk/task-manager.ts";
+import type { SubagentEvent, SubagentHandle, TaskSpec, UsageReport } from "../src/sdk/types.ts";
 
 /** A fake subagent the test drives by hand. */
 class FakeSession implements SubagentHandle {

@@ -2,12 +2,9 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
 import { formatNote, notesDigest } from "../src/core/format.ts";
 import { isFor, readerOf, Scratchpad, ScratchpadError } from "../src/core/scratchpad.ts";
+import { SCRATCHPAD_WRITES_MAX, SCRATCHPAD_WRITES_WINDOW_MS } from "../src/core/tool-specs.ts";
 import type { ScratchpadAuthor, ScratchpadEntry } from "../src/core/types.ts";
-import {
-	SCRATCHPAD_WRITES_MAX,
-	SCRATCHPAD_WRITES_WINDOW_MS,
-	scratchpadExtension,
-} from "../src/extension/scratchpad.ts";
+import { scratchpadExtension } from "../src/extension/scratchpad.ts";
 
 const t1: ScratchpadAuthor = { kind: "task", id: "t1", title: "Build the API" };
 const t2: ScratchpadAuthor = { kind: "task", id: "t2", title: "Write the client" };

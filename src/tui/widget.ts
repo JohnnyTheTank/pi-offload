@@ -1,7 +1,7 @@
 /** Live list of active tasks above the editor, and a footer status. */
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { taskLine } from "../core/format.ts";
-import type { TaskManager } from "../core/task-manager.ts";
+import type { TaskManager } from "../sdk/task-manager.ts";
 
 const KEY = "pi-offload";
 

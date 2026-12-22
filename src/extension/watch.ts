@@ -5,7 +5,8 @@
  */
 import path from "node:path";
 import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
+import { watchRefusedText } from "../core/texts.ts";
+import { WATCH, WATCH_TOOL } from "../core/tool-specs.ts";
 import {
 	describeWatch,
 	type FileCursor,
@@ -19,7 +20,7 @@ import {
 } from "../core/watch.ts";
 import { toolRenderers } from "../tui/renderers.ts";
 
-export const WATCH_TOOL = "watch";
+export { WATCH_TOOL };
 
 export interface WatchExtensionOptions {
 	/**
@@ -65,57 +66,7 @@ export function watchExtension(options: WatchExtensionOptions = {}): ExtensionFa
 		});
 
 		pi.registerTool({
-			name: WATCH_TOOL,
-			label: "Watch",
-			description:
-				"Wait until something happens, without using model calls while waiting: a new line in a file that matches a pattern, " +
-				"or a command (run every few seconds) whose output matches or changes. Returns the matching lines, or earlier when a " +
-				"message for you arrives or the time is up. A second watch of the same file continues where the first one stopped. " +
-				"Without `file` and `command` it waits only for a message, such as the answer to your `ask_question`.",
-			promptSnippet: "Wait for a line in a file or a command's output without model calls",
-			promptGuidelines: [
-				'To wait for something (an error in a log, a build or test run to finish, a server to come up, a file to appear) call `watch` instead of looping over `sleep`, `tail` or repeated reads. It costs nothing while it waits and returns the moment it happens. When it returns something the user should hear at once, report it with `scratchpad_write` and `to: ["main"]`, then call `watch` again: it continues after the lines you got, so nothing is missed. Never block in a long shell command; messages for you end a `watch` but not a `sleep`.',
-				"`watch` without `file` and `command` waits only for a message for you. Use it when the answer to a question you asked is the only thing left; never as a pause, and never before you have done everything that does not depend on the answer.",
-				"Call `watch` on its own, never next to other tool calls in the same step: you must see their results (a failed command, a test run) before you start to wait.",
-			],
-			parameters: Type.Object({
-				file: Type.Optional(
-					Type.String({
-						description:
-							"A file to follow, like `tail -f`: the right choice for a log or any file that grows. It is checked several times a second and every line is seen once, also across calls. On the first watch only lines written after it began count.",
-					}),
-				),
-				command: Type.Optional(
-					Type.String({
-						description:
-							"Instead of `file`, for what only a command can tell: a shell command that returns quickly, run every `every` seconds, e.g. `curl -sf localhost:3000/health`, `git status --short` or `test -f dist/app.js`. Do not use it to read a log; follow the log with `file`.",
-					}),
-				),
-				pattern: Type.Optional(
-					Type.String({
-						description:
-							"JavaScript regular expression; a line that matches ends the wait, e.g. `ERROR|FATAL`. Without it: any new line of the file, or any change of the command's output or exit code.",
-					}),
-				),
-				ignore_case: Type.Optional(Type.Boolean({ description: "Match the pattern without regard to case." })),
-				timeout: Type.Optional(
-					Type.Number({
-						description: `Seconds to wait at most. Default ${WATCH_TIMEOUT_DEFAULT_S}, maximum ${WATCH_TIMEOUT_MAX_S}.`,
-						minimum: 1,
-					}),
-				),
-				every: Type.Optional(
-					Type.Number({
-						description: `With \`command\`: seconds between runs. Default ${WATCH_EVERY_DEFAULT_S}.`,
-						minimum: 1,
-					}),
-				),
-				from_start: Type.Optional(
-					Type.Boolean({
-						description: "With `file`, on the first watch of it: also read the lines that are already there.",
-					}),
-				),
-			}),
+			...WATCH,
 			...toolRenderers("watch"),
 			async execute(id, params, signal, _onUpdate, ctx) {
 				if (params.file && params.command) throw new Error("Give either `file` or `command`, not both.");
@@ -147,7 +98,7 @@ export function watchExtension(options: WatchExtensionOptions = {}): ExtensionFa
 								content: [
 									{
 										type: "text" as const,
-										text: `Not waiting: you called watch in the same step as ${[...new Set(others)].join(", ")}, so you have not seen their results yet. Check them first. If the answer is then the only thing left, call watch alone in its step.`,
+										text: watchRefusedText(others),
 									},
 								],
 								details: { end: "refused", matches: 0 },

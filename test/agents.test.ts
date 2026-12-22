@@ -2,14 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import {
-	BUILTIN_AGENTS,
-	discoverAgents,
-	findAgent,
-	formatAgentList,
-	packageAgentFiles,
-	parseAgentFile,
-} from "../src/core/agents.ts";
+import { BUILTIN_AGENTS, findAgent, formatAgentList, packageAgentFiles, parseAgentFile } from "../src/core/agents.ts";
+import { discoverAgents } from "../src/sdk/agents.ts";
 
 describe("agent definitions", () => {
 	it("parses frontmatter in the format other pi subagent extensions use", () => {

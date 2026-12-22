@@ -10,8 +10,8 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import type { TUI } from "@earendil-works/pi-tui";
-import { TaskManager } from "../src/core/task-manager.ts";
-import type { SubagentEvent, SubagentHandle } from "../src/core/types.ts";
+import { TaskManager } from "../src/sdk/task-manager.ts";
+import type { SubagentEvent, SubagentHandle } from "../src/sdk/types.ts";
 import { TaskBrowser } from "../src/tui/browser.ts";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");

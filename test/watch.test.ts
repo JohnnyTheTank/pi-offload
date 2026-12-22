@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { summarizeArgs } from "../src/core/child-session.ts";
+import { summarizeArgs } from "../src/core/messages.ts";
 import {
 	describeWatch,
 	WATCH_LINES_MAX,

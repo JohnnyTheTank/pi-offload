@@ -3,11 +3,10 @@
  * agent is streaming.
  */
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { formatNote, formatTaskList, oneLine, taskDetail } from "../core/format.ts";
+import { formatNote, formatTaskList, oneLine, taskDetail, transcriptTail } from "../core/format.ts";
 import type { Scratchpad } from "../core/scratchpad.ts";
-import { isActive, type TaskManager } from "../core/task-manager.ts";
 import { applyWorktree } from "../core/worktree.ts";
-import { transcriptTail } from "./tools.ts";
+import { isActive, type TaskManager } from "../sdk/task-manager.ts";
 
 export interface CommandDeps {
 	tasks: TaskManager;

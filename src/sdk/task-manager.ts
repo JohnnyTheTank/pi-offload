@@ -5,21 +5,26 @@
  * SDK hosts can drive it directly. It knows nothing about pi's TUI.
  */
 import { EventEmitter } from "node:events";
-import { verifyFixMessage, verifyOutcome } from "./format.ts";
-import type {
-	Actor,
-	SessionFactory,
-	SubagentEvent,
-	SubagentHandle,
-	Task,
-	TaskQuestion,
-	TaskSpec,
-	TaskStatus,
-	TranscriptEntry,
-	UsageReport,
-	WorkspaceProvider,
-} from "./types.ts";
-import { runCommand } from "./watch.ts";
+import { verifyFixMessage, verifyOutcome } from "../core/format.ts";
+import { runCommand } from "../core/host.ts";
+import {
+	idleStallReason,
+	isActive,
+	MINUTE,
+	normalizeId,
+	releasable,
+	TIME_GRACE_MS,
+	TIME_UP_MESSAGE,
+	timeLimitError,
+	toolStallReason,
+	turnLimitError,
+	turnLimitStep,
+	VERIFY_TIMEOUT_MS,
+	verifyResult,
+	WRAP_UP_MESSAGE,
+} from "../core/limits.ts";
+import type { Actor, Task, TaskQuestion, TaskStatus, TranscriptEntry, WorkspaceProvider } from "../core/types.ts";
+import type { SessionFactory, SubagentEvent, SubagentHandle, TaskSpec, UsageReport } from "./types.ts";
 
 export interface TaskManagerOptions {
 	createSession: SessionFactory;
@@ -97,19 +102,6 @@ export class TaskError extends Error {
 	}
 }
 
-/**
- * Sent once when a run reaches its turn limit, after a turn with tool calls: the next model call is
- * certain then, and the request arrives with it. Sent after a final answer, it would start another
- * turn and replace the report.
- */
-export const WRAP_UP_MESSAGE =
-	"You have reached your turn limit. Stop working now: make no more tool calls and write your final report, including what is left undone.";
-
-/** Sent once when a run reaches its time limit. The time spent waiting in `watch` does not count. */
-export const TIME_UP_MESSAGE =
-	"You have reached your time limit. Stop working now: make no more tool calls and write your final report, including what is left undone. The task can be continued later.";
-
-const MINUTE = 60_000;
 /** How often running tasks are checked for stalls. */
 const SWEEP_MS = 15_000;
 
@@ -164,10 +156,6 @@ interface Entry {
 	/** Stops the `verify` command in progress. */
 	verifyStop?: () => void;
 }
-
-/** Lines and characters of a `verify` command's output kept for the result and the fix request. */
-const VERIFY_TAIL_LINES = 30;
-const VERIFY_TAIL_CHARS = 3000;
 
 /** How long a steer waits for a run that is just ending before it gives up. */
 const SETTLE_WAIT_MS = 15_000;
@@ -794,16 +782,17 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 
 	private enforceTurnLimit(entry: Entry, spec: TaskSpec, continues: boolean): void {
 		const max = spec.maxTurns ?? 0;
-		if (max <= 0 || entry.task.status !== "running") return;
 		// A turn without tool calls is the final answer: nothing to wrap up, and a message now would
 		// start another turn.
-		if (entry.runTurns >= max && !entry.wrapUpSent && continues) {
+		if (entry.task.status !== "running" || !continues) return;
+		const step = turnLimitStep(entry.runTurns, spec, entry.wrapUpSent);
+		if (step === "wrap-up") {
 			entry.wrapUpSent = true;
 			entry.task.wrappedUp = "turns";
 			this.record(entry, { kind: "info", text: `turn limit (${max}) reached: asked to wrap up`, at: Date.now() });
 			void entry.handle?.steer(WRAP_UP_MESSAGE).catch(() => {});
-		} else if (entry.runTurns >= max + Math.max(0, spec.graceTurns ?? 3) && !entry.stopReason && continues) {
-			entry.stopReason = `stopped after the turn limit of ${max} turns`;
+		} else if (step === "stop" && !entry.stopReason) {
+			entry.stopReason = turnLimitError(max);
 			void entry.handle?.abort().catch(() => {});
 		}
 	}
@@ -837,15 +826,14 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 		const minutes = Math.round((spec.timeoutMs ?? 0) / MINUTE);
 		this.record(entry, { kind: "info", text: `time limit (${minutes} min) reached: asked to wrap up`, at: Date.now() });
 		void entry.handle?.steer(TIME_UP_MESSAGE).catch(() => {});
-		entry.timer = setTimeout(() => this.stopForTime(entry), this.options.timeGraceMs ?? 2 * MINUTE);
+		entry.timer = setTimeout(() => this.stopForTime(entry), this.options.timeGraceMs ?? TIME_GRACE_MS);
 		entry.timer.unref?.();
 		this.emit("update", task);
 	}
 
 	private stopForTime(entry: Entry): void {
 		if (entry.task.status !== "running" || entry.stopReason) return;
-		const minutes = Math.round((entry.spec.timeoutMs ?? 0) / MINUTE);
-		entry.stopReason = `stopped at the time limit of ${minutes} min`;
+		entry.stopReason = timeLimitError(entry.spec.timeoutMs ?? 0);
 		entry.stopStatus = "interrupted";
 		void entry.handle?.abort().catch(() => {});
 	}
@@ -867,16 +855,12 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 				for (const tool of entry.openTools) {
 					if (tool.reported || tool.name === WATCH || now - tool.at < this.stallToolMs) continue;
 					tool.reported = true;
-					const what = `${tool.name} ${tool.summary}`.trim();
-					this.report(entry, `a tool call (${what}) has been running for ${minutesOf(now - tool.at)}`);
+					this.report(entry, toolStallReason(`${tool.name} ${tool.summary}`, now - tool.at));
 				}
 			}
 			if (this.stallIdleMs && !entry.watching && !entry.idleReported && now - entry.progressAt >= this.stallIdleMs) {
 				entry.idleReported = true;
-				this.report(
-					entry,
-					`no progress for ${minutesOf(now - entry.progressAt)}: no tool call succeeded that was not a repeat`,
-				);
+				this.report(entry, idleStallReason(now - entry.progressAt));
 			}
 		}
 		if (!running) {
@@ -910,21 +894,13 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 		this.record(entry, { kind: "info", text: `verify: ${command}`, at: Date.now() });
 		this.emit("update", task);
 		const runner = this.options.runCommand ?? runCommand;
-		const { done, stop } = runner(command, entry.cwd ?? task.cwd, this.options.verifyTimeoutMs ?? 10 * MINUTE);
+		const { done, stop } = runner(command, entry.cwd ?? task.cwd, this.options.verifyTimeoutMs ?? VERIFY_TIMEOUT_MS);
 		entry.verifyStop = stop;
 		void done.then((r) => {
 			entry.verifyStop = undefined;
 			entry.watching = Math.max(0, entry.watching - 1);
 			if (task.status !== "running" || task.runs !== run || entry.cancelRequested) return;
-			const lines = r.output.trimEnd().split("\n").slice(-VERIFY_TAIL_LINES).join("\n");
-			task.verify = {
-				command,
-				ok: r.code === 0 && !r.timedOut,
-				exitCode: r.code,
-				timedOut: r.timedOut || undefined,
-				tail: lines.length > VERIFY_TAIL_CHARS ? `…${lines.slice(-VERIFY_TAIL_CHARS)}` : lines,
-				fixRuns: entry.fixRuns,
-			};
+			task.verify = verifyResult(command, r, entry.fixRuns);
 			this.record(entry, {
 				kind: task.verify.ok ? "info" : "error",
 				text: `verify ${verifyOutcome(task.verify)}: ${command}`,
@@ -982,17 +958,15 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 		this.pump();
 	}
 
-	/**
-	 * Dispose sessions beyond `maxRetained`. Results the main agent has read go first, then the rest;
-	 * within each, the ones that finished longest ago. A task with an open question or an unread
-	 * result is the likeliest to be continued soon.
-	 */
+	/** Dispose sessions beyond `maxRetained`; see `releasable` for the order. */
 	private async release(): Promise<void> {
-		const keep = (e: Entry) => (e.task.question || !e.task.readAt ? 1 : 0);
-		const finished = [...this.entries.values()]
-			.filter((e) => e.handle && !isActive(e.task.status) && !e.finishing && !e.continuing)
-			.sort((a, b) => keep(a) - keep(b) || (a.task.endedAt ?? 0) - (b.task.endedAt ?? 0));
-		const excess = finished.slice(0, Math.max(0, finished.length - this.maxRetained));
+		const finished = [...this.entries.values()].filter(
+			(e) => e.handle && !isActive(e.task.status) && !e.finishing && !e.continuing,
+		);
+		const excess = releasable(
+			finished.map((e) => e.task),
+			this.maxRetained,
+		).map((task) => this.entries.get(task.id)!);
 		await Promise.allSettled(excess.map((e) => this.releaseEntry(e)));
 	}
 
@@ -1023,9 +997,7 @@ export class TaskManager extends EventEmitter<TaskManagerEvents> {
 	}
 }
 
-export function isActive(status: TaskStatus): boolean {
-	return status === "queued" || status === "running";
-}
+export { isActive };
 
 /** Serializable snapshot of a task, for persistence. */
 export function toRecord(task: Readonly<Task>): Task {
@@ -1038,17 +1010,8 @@ function modelLabel(spec: TaskSpec): string | undefined {
 	return `${spec.model.provider}/${spec.model.id}${spec.thinkingLevel ? `:${spec.thinkingLevel}` : ""}`;
 }
 
-function normalizeId(id: string): string {
-	const s = id.trim().toLowerCase();
-	return /^\d+$/.test(s) ? `t${s}` : s;
-}
-
 /** The tool whose time does not count as work. */
 const WATCH = "watch";
-
-function minutesOf(ms: number): string {
-	return `${Math.max(1, Math.round(ms / MINUTE))} min`;
-}
 
 function errorText(err: unknown): string {
 	return err instanceof Error ? err.message : String(err);
