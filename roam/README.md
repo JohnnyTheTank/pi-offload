@@ -37,17 +37,13 @@ Tasks show up in the session's list of subagents. Open one to read along or to w
 
 ## Install
 
-Pi Roam 1.10 or newer. The package is not on npm yet, so build it from the repository:
+With Pi Roam 1.10 or newer:
 
 ```bash
-git clone https://github.com/JohnnyTheTank/pi-offload.git
-cd pi-offload
-npm install
-npm run build:roam
+pi-roam plugin install npm:pi-offload-roam
 ```
 
-Then add the folder `pi-offload/roam` as a plugin source: in the app under the plugins' settings, or with
-`pi-roam plugin install <path>/pi-offload/roam`.
+Or use **Add plugin** on the Plugins page with `npm:pi-offload-roam`.
 
 Pi Roam has subagents of its own. Turn them off (*Agent tools → Subagents* in the list
 of all things, the first switch), so the agent has one way to delegate.

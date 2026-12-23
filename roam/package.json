@@ -1,6 +1,6 @@
 {
 	"name": "pi-offload-roam",
-	"version": "0.1.0",
+	"version": "0.8.0",
 	"description": "Background subagents for Pi Roam: tasks with their own queue, checks, worktrees and limits. They survive a restart.",
 	"type": "module",
 	"license": "MIT",
