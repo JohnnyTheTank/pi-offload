@@ -1,0 +1,13 @@
+{
+	"name": "pi-offload-demo-video",
+	"private": true,
+	"type": "module",
+	"description": "Records the README's demo: pi's real TUI with pi-offload and scripted models.",
+	"scripts": {
+		"record": "node record.mjs"
+	},
+	"dependencies": {
+		"@xterm/headless": "6.0.0",
+		"node-pty": "1.1.0"
+	}
+}
