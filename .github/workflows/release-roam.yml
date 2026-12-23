@@ -1,46 +1,107 @@
+# Publishes the Pi Roam plugin (roam/) to npm for every GitHub release roam-vX.Y.Z. The steps are in docs/releasing.md.
+# No stored token: npm trusts this workflow (Trusted Publishing). One-time setup on npmjs.com: package
+# settings → Trusted publishing → GitHub Actions with repository JohnnyTheTank/pi-offload, workflow
+# release-roam.yml, environment release, and `npm publish` allowed.
 name: Release Pi Roam plugin
 
-# Publishes roam/ to npm with provenance. Run it by hand after pushing a tag like roam-v0.1.0.
 on:
+  release:
+    types: [published]
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Check everything but publish nothing"
+        type: boolean
+        default: true
 
 permissions:
-  contents: write
-  id-token: write
+  contents: read
+
+concurrency:
+  group: release-roam-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PACKAGE: pi-offload-roam
+  DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
 
 jobs:
-  publish:
+  verify:
+    # pi-offload has releases of its own: vX.Y.Z.
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref_name, 'roam-v')
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ^26.15.1
           package-manager-cache: false # no cache from other runs in what gets published
-          registry-url: https://registry.npmjs.org
-      - name: Check the tag and the changelog
+      - name: Tag, version and changelog match
+        id: version
+        env:
+          PRIVATE: ${{ github.event.repository.private }}
         run: |
-          version=$(node -p "require('./roam/package.json').version")
-          git fetch --tags --force
-          tagged=$(git rev-parse --verify --quiet "roam-v$version^{commit}") || { echo "Tag roam-v$version is missing"; exit 1; }
-          [ "$tagged" = "$(git rev-parse HEAD)" ] || { echo "Tag roam-v$version is not this commit. Run the workflow on the tag."; exit 1; }
-          grep -q "^## \\[$version\\]" roam/CHANGELOG.md || { echo "roam/CHANGELOG.md has no section for $version"; exit 1; }
+          version=$(node -p 'require("./roam/package.json").version')
+          echo "$GITHUB_REF_TYPE $GITHUB_REF_NAME, package.json $version"
+          node scripts/release-notes.ts roam
+          if [ "$DRY_RUN" != "true" ]; then
+            if [ "$GITHUB_REF_TYPE $GITHUB_REF_NAME" != "tag roam-v$version" ]; then
+              echo "::error::Run this on the tag roam-v$version, or set another version in roam/package.json."
+              exit 1
+            fi
+            if ! grep -qE "^## \[$version\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$" roam/CHANGELOG.md; then
+              echo "::error::roam/CHANGELOG.md has no '## [$version] - YYYY-MM-DD'."
+              exit 1
+            fi
+            if [ "$PRIVATE" = "true" ]; then
+              echo "::error::npm accepts provenance only from public repositories, and this one is private."
+              exit 1
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - run: npm ci
       - run: npm run build:roam
       - run: npm ci
         working-directory: roam
       - run: npm run check && npm test && npm run test:page
         working-directory: roam
-      # npm trusts this workflow (trusted publishing), so no token is needed. NPM_TOKEN is only for the
-      # very first release, when the package does not exist yet and cannot trust anyone.
-      - run: npm publish --provenance --access public
+
+  npm:
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write # Trusted Publishing and provenance
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ^26.15.1
+          package-manager-cache: false
+          registry-url: https://registry.npmjs.org
+      - name: npm supports Trusted Publishing
+        run: |
+          npm --version
+          node -e 'const [a,b,c]=process.argv[1].split(".").map(Number); process.exit(a>11||(a===11&&(b>5||(b===5&&c>=1)))?0:1)' "$(npm --version)" \
+            || { echo "::error::npm >= 11.5.1 is needed for Trusted Publishing."; exit 1; }
+      - run: npm ci
+      - name: Publish to npm
         working-directory: roam
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-      - name: GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          # Only for the very first release: npm cannot trust a workflow for a package that does not
+          # exist yet. npm uses it only when Trusted Publishing does not apply. Delete it afterwards.
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          version=$(node -p "require('./roam/package.json').version")
-          notes=$(awk "/^## \\[$version\\]/{flag=1; next} /^## \\[/{flag=0} flag" roam/CHANGELOG.md)
-          gh release create "roam-v$version" --title "Pi Roam plugin v$version" --notes "$notes" --latest=false
+          if [ "$DRY_RUN" = "true" ]; then
+            npm pack --dry-run
+            echo "Dry run: not published."
+          elif npm view "$PACKAGE@$VERSION" version >/dev/null 2>&1; then
+            echo "$PACKAGE@$VERSION is already on npm; skipping."
+          else
+            if [ -n "$NPM_TOKEN" ]; then export NODE_AUTH_TOKEN="$NPM_TOKEN"; fi
+            npm publish --provenance --access public
+          fi
