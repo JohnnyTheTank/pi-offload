@@ -247,7 +247,7 @@ async function realSetup(): Promise<Setup> {
 	for (const m of [main.model, sub?.model]) {
 		if (m && !runtime.hasConfiguredAuth(m.provider)) {
 			throw new Error(
-				`No credentials for "${m.provider}". Put the key into .env (see .env.example), run pi /login, or start the mock: npm run demo:web:mock`,
+				`No credentials for "${m.provider}". Put the key into .env (see .env.example), run pi auth login ${m.provider}, or start the mock: npm run demo:web:mock`,
 			);
 		}
 	}

@@ -1,5 +1,4 @@
 ---
-
 description: Writes and updates developer documentation (README, docs/, code comments). Give it the feature or change to document.
 model: inherit
 tools: read, grep, find, ls, write, edit

@@ -1,45 +1,65 @@
-# pi-offload
+<h1 align="center">pi-offload</h1>
 
-**Background subagents for [pi](https://github.com/earendil-works/pi).** The main agent hands work to subagents that run in the background, so it stays free to talk to you. You can watch, redirect, continue or cancel each subagent while it works.
+<p align="center"><b>Background subagents for <a href="https://pi.dev">pi</a>. Your agent hands off the work and stays free to talk to you.</b></p>
 
-[![CI](https://github.com/JohnnyTheTank/pi-offload/actions/workflows/ci.yml/badge.svg)](https://github.com/JohnnyTheTank/pi-offload/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![pi 1.10+](https://img.shields.io/badge/pi-1.10%2B-8a63d2)
-![Node 22.19+](https://img.shields.io/badge/node-22.19%2B-339933)
+<p align="center">
+  <a href="https://www.npmjs.com/package/pi-offload"><img src="https://img.shields.io/npm/v/pi-offload?color=cb3837&logo=npm" alt="npm version"></a>
+  <a href="https://pi.dev/packages/pi-offload"><img src="https://img.shields.io/badge/pi.dev-package-5b5bd6" alt="pi.dev package"></a>
+  <a href="https://github.com/JohnnyTheTank/pi-offload/actions/workflows/ci.yml"><img src="https://github.com/JohnnyTheTank/pi-offload/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/pi-1.10%2B-8a63d2" alt="pi 1.10 or later">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+</p>
 
-![The task browser: four background tasks with status, turns, tokens and cost](docs/assets/task-browser.svg)
+<p align="center"><code>pi install npm:pi-offload</code></p>
 
-- **Responsive main agent.** `delegate` returns at once. Results come back on their own as messages, and the main agent summarizes them.
-- **Steer while it works.** Send a running subagent a new instruction, continue a finished one with its full context, or cancel it. Do this through the main agent, with slash commands, or from the task browser.
-- **Subagents have your whole setup.** Each subagent is an in-process pi SDK session (`createAgentSession`) with the same extensions, MCP servers, skills, context files and credentials as the main agent. pi-offload itself is the only extension it leaves out, so subagents cannot delegate further.
-- **Shared scratchpad.** Subagents post interfaces, decisions and questions for each other. Running subagents receive new entries before their next step, so parallel tasks coordinate without the main agent. You and the main agent can read and write it too.
-- **Model routing.** The main agent picks a tier for every task (`fast`, `standard`, `strong`), and you say which model each tier means. Watching a terminal runs on a cheap model, hard debugging on a strong one.
-- **Questions without waiting.** A subagent that needs a decision asks and keeps working. The answer reaches it while it runs, or continues it if it has finished.
-- **Waiting that costs nothing.** A subagent waits for a log line, a finished build or a server with the `watch` tool: no model calls until something happens, and a message from you still reaches it at once.
-- **Reports while it runs.** A subagent that watches a log, a terminal or a build tells the main agent what it finds the moment it finds it, and keeps watching. You hear about an error when it happens, not when the task ends.
-- **Live task browser.** `/tasks` or <kbd>Alt</kbd>+<kbd>O</kbd> lists every task. Open one to follow its transcript as it happens.
-- **Agents.** Use the built-in `scout` (read-only), `reviewer` and `worker` agents, write your own as markdown files with a model, a tool allow- or denylist, a turn limit and a prompt, or install pi packages that ship agents.
-- **Git worktree isolation.** With `isolation: "worktree"`, a task works on its own branch in a separate checkout. Parallel edits do not collide.
-- **Survives restarts.** Tasks are saved with the session. After a restart, `/steer` continues any of them where it stopped.
-- **Budget and cost.** Turn limits with a wrap-up request, optional timeouts, and per-task tokens and cost. Subagent spend counts in pi's session totals.
-- **Works in Pi Roam.** The [plugin](roam/README.md) brings background tasks to Pi Roam. There they go on by themselves after a restart.
-- **Works in your own SDK host.** `createOffload()` returns the extension and a UI-free `TaskManager`, so you can drive tasks from code.
+<p align="center">
+  <a href="#try-this-first">Try it</a> ·
+  <a href="#controlling-tasks">Commands</a> ·
+  <a href="#agents">Agents</a> ·
+  <a href="#models">Models</a> ·
+  <a href="#configuration">Settings</a> ·
+  <a href="#in-your-own-sdk-host">SDK</a> ·
+  <a href="#documentation">Docs</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/JohnnyTheTank/pi-offload/main/docs/assets/demo.webp" width="820" alt="The main agent delegates two tasks, answers a question while they run, and one task is steered from the task browser. Then both results arrive.">
+</p>
+<p align="center"><sub>pi's real TUI with scripted models, so anyone can <a href="demo/README.md#the-readmes-recording">record it again</a>.</sub></p>
+
+A coding agent that works on something for ten minutes cannot talk to you for ten minutes. With pi-offload, the main agent delegates anything bigger than a quick look to a subagent and ends its turn. You keep talking to it, while you watch, redirect or cancel the subagents.
+
+## Why pi-offload
+
+- **The main agent stays free.** `delegate` returns at once. Results come back on their own as messages, and the main agent summarizes them.
+- **You can steer while it works.** Send a running subagent a new instruction, or continue a finished one with everything it already knows. Do it through the main agent, with a slash command, or in the task browser.
+- **Subagents have your whole setup.** Each one is a pi SDK session in the same process, with the same extensions, MCP servers, skills, context files and credentials as the main agent.
+- **Results are checked, not just claimed.** Give a task a `verify` command and pi-offload runs it itself. A failure goes back to the subagent to fix.
+- **Parallel tasks can work together.** A shared scratchpad brings an interface, a decision or a question to the other running subagents before their next step. With git worktrees, their edits stay apart.
+- **Waiting costs nothing.** Subagents watch a log or a build with `watch`, without model calls, and tell you what they see as it happens.
+- **The right model for each task.** The main agent picks a tier (`fast`, `standard`, `strong`), and you decide which model each one means.
+- **Tasks survive restarts.** They are saved with the session. After a restart, `/steer` continues any of them where it stopped.
+
+What it leaves out on purpose: subagents cannot start subagents of their own, and there are no scripted workflows or schedules. If you need those, look at [pi-subagents](https://github.com/nicobailon/pi-subagents) or [@tintinweb/pi-subagents](https://github.com/tintinweb/pi-subagents).
+
+pi-offload also runs in [your own SDK host](#in-your-own-sdk-host), on [pi-durable](docs/durable.md), and in Pi Roam with a [plugin](roam/README.md).
 
 ## Install
 
 ```bash
-pi install git:github.com/JohnnyTheTank/pi-offload
+pi install npm:pi-offload
 ```
 
-To try it for one run without installing:
+To try it for one run without installing it:
 
 ```bash
-git clone https://github.com/JohnnyTheTank/pi-offload
-cd pi-offload && npm install
-pi -e ./src/index.ts
+pi -e npm:pi-offload
 ```
 
-pi-offload needs pi 1.10 or later and Node 22.19 or later. Run `/offload doctor` to check what it sees.
+It needs pi 1.10 or later and Node 22.19 or later. It is tested on Linux and macOS. Windows is untested. There is nothing you have to configure. `/offload doctor` shows what it sees.
+
+If you use another extension that adds subagents, turn one of the two off with `pi config`. The main agent should have one way to delegate.
 
 ## Try this first
 
@@ -57,7 +77,7 @@ The main agent calls `delegate`, says that task `t1` started, and ends its turn.
 4. When `t1` is done, its report arrives as a message and the main agent summarizes it.
 5. `/steer t1 now also update the docs` continues the finished task with everything it already knows.
 
-![A task's live transcript in the task browser, with a steering message](docs/assets/transcript.svg)
+![The task browser: four background tasks with status, turns, tokens and cost](https://raw.githubusercontent.com/JohnnyTheTank/pi-offload/main/docs/assets/task-browser.svg)
 
 ## How it works
 
@@ -72,7 +92,7 @@ The main agent calls `delegate`, says that task `t1` started, and ends its turn.
 2. `delegate` starts a subagent and returns a task id. At most `maxConcurrent` subagents run at once (default 4). Further tasks wait in a queue.
 3. While a subagent works, the TUI shows it above the editor. The task browser shows the full transcript.
 4. If the task has a `verify` command (`delegate({ verify: "npm test" })` or `verify:` in an agent file), pi-offload runs it when the subagent is done. A failure goes back to the subagent for one fix, and the result says whether the check passed. That is evidence the main agent can trust more than the subagent's own report.
-5. When it finishes, the result goes into the main session as an `offload-result` message, which starts a turn. Results that finish together are batched into one message. A long result is truncated in context, and the full text is written to a file whose path is in the message.
+5. When it finishes, the result goes into the main session as an `offload-result` message, which starts a turn. Results that finish together are batched into one message. A long result is cut there, and the full text is in a file the message names.
 
 ## Controlling tasks
 
@@ -84,11 +104,13 @@ The main agent calls `delegate`, says that task `t1` started, and ends its turn.
 | `task_cancel`                | `/cancel <id\|all>`                                                  | <kbd>c</kbd> twice cancels                  |
 | `scratchpad_write` for all   | `/scratchpad [text]`                                                 | <kbd>n</kbd> scratchpad, <kbd>w</kbd> write |
 
+In the browser, <kbd>↑</kbd> and <kbd>↓</kbd> select a task or scroll its transcript, <kbd>PgUp</kbd> and <kbd>PgDn</kbd> scroll by page, <kbd>g</kbd> and <kbd>G</kbd> go to its start and end, and <kbd>Esc</kbd> goes back.
+
 What a steer does depends on the task's state:
 
 - **Running:** the message is injected before the subagent's next model call.
 - **Queued:** the message is added to the task's instructions.
-- **Finished, failed, cancelled or interrupted:** the subagent continues with its full previous context and reports again.
+- **Finished, failed, cancelled or interrupted:** the subagent continues with its full previous context and reports again. That needs its session: a task that failed before it had one has to be started again.
 
 When you steer directly, the main agent gets a short note about it, so it understands the next result.
 
@@ -100,7 +122,7 @@ Tasks share a scratchpad for what the others need to know. A subagent that defin
 #3 t1 "Build the API" [api]: GET /users returns [{id, name}]. Handler in src/api/users.ts.
 ```
 
-A task that starts later sees all unread entries when it begins. Finished tasks are not woken. The main agent sees new entries at the start of its next turn, and is woken at once by an entry a task addresses to it (`to: ["main"]`). Ask for that when a task should watch something: "watch logs/server.log and tell me about every error as it appears". `/scratchpad <text>` posts a note to all running tasks, and <kbd>n</kbd> in the task browser shows the scratchpad live. Details: [docs/scratchpad.md](docs/scratchpad.md).
+A task that starts later sees all unread entries when it begins. A finished task is not woken, unless the entry answers a question it asked. The main agent sees new entries at the start of its next turn, and is woken at once by an entry a task addresses to it (`to: ["main"]`). Ask for that when a task should watch something: "watch logs/server.log and tell me about every error as it appears". `/scratchpad <text>` posts a note to all running tasks, and <kbd>n</kbd> in the task browser shows the scratchpad live. Details: [docs/scratchpad.md](docs/scratchpad.md).
 
 ## Subagents have the same capabilities
 
@@ -109,7 +131,7 @@ A subagent loads resources the way the pi CLI does:
 - **Extensions:** everything from your settings, installed packages and extension directories. Extensions you passed with `pi -e` for this run are included too.
 - **Built-ins:** the MCP, codemode and tool-search extensions that the CLI adds.
 - **MCP servers:** from `mcp.json`. Each subagent connects its own clients.
-- **Also loaded:** skills, `AGENTS.md`/`CLAUDE.md` context files, and project-trust decisions.
+- **Also loaded:** skills, `AGENTS.md`/`CLAUDE.md` context files, your `APPEND_SYSTEM.md`, and project-trust decisions.
 - **Model access:** the main session's model runtime, so providers and credentials are shared.
 
 When a subagent's extension asks a question (a permission prompt, an MCP sign-in), the dialog shows in your TUI. It is labelled with the task, and dialogs appear one at a time.
@@ -129,7 +151,6 @@ Add your own in `~/.pi/agent/agents/*.md` or `~/.agents/agents/*.md`, or, in tru
 
 ```markdown
 ---
-
 description: Writes and updates documentation
 model: anthropic/claude-sonnet-5-5:low
 tools: read, grep, find, ls, write, edit
@@ -190,7 +211,7 @@ For the main agent itself, pick a fast model or a low thinking level: every reac
 delegate({ title: "CSV export", task: "…", isolation: "worktree" })
 ```
 
-The task gets its own git worktree on a new branch `offload/<id>-<title>-<hash>`. When it finishes, its changes are committed on that branch, and the result message names the branch with a diffstat. Review and merge the branch as you would any other. When the task is cleaned up (pi exits, or the task's session is released), the worktree is removed, and so is the branch if it has no commits. Details and limits are in [docs/worktrees.md](docs/worktrees.md).
+The task gets its own git worktree on a new branch `offload/<id>-<title>-<hash>`. It starts from your checkout as it is, uncommitted changes included. When it finishes, its changes are committed on that branch, and the result message names the branch with a diffstat. Bring the changes into your checkout with `/offload apply <id>`, or merge the branch if your checkout had no uncommitted changes when the task started. When the task is cleaned up (pi exits, or the task's session is released), the worktree is removed, and so is the branch if it has no commits. Details and limits are in [docs/worktrees.md](docs/worktrees.md).
 
 ## Configuration
 
@@ -251,12 +272,14 @@ See [docs/sdk.md](docs/sdk.md) for the options, events and shutdown. A complete 
 - [Architecture](docs/architecture.md): how the pieces fit together
 - [Troubleshooting](docs/troubleshooting.md)
 - [Backlog](docs/backlog.md): ideas from other subagent extensions, not planned yet
-- [Demo](demo/README.md): a playground project, a scripted walkthrough, a terminal host and a web UI
+- [Demo](demo/README.md): a playground project, a walkthrough, a terminal host and a web UI
 - [Changelog](CHANGELOG.md)
 
 ## Contributing
 
-Issues and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for the setup and checks. `npm run check` runs lint, typecheck and the full test suite. The tests need no API keys.
+Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) has the setup and the checks. The tests need no API keys.
+
+Please report security problems [privately](SECURITY.md), not in an issue.
 
 ## License
 

@@ -31,6 +31,10 @@
 	},
 	"overrides": [
 		{
+			"includes": ["skills/**", "prompts/**", "examples/agents/**", "docs/agents.md", "README.md"],
+			"formatter": { "enabled": false }
+		},
+		{
 			"includes": ["test/**", "demo/**"],
 			"linter": { "rules": { "suspicious": { "noExplicitAny": "off" } } }
 		},

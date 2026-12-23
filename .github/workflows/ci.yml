@@ -18,20 +18,25 @@ concurrency:
 
 jobs:
   check:
-    name: Node ${{ matrix.node }} · pi ${{ matrix.pi }}
-    runs-on: ubuntu-latest
+    name: ${{ matrix.os }} · Node ${{ matrix.node }} · pi ${{ matrix.pi }}
+    runs-on: ${{ matrix.os }}-latest
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu]
         node: [22, 24]
-        pi: [locked]
+        pi: [locked] # the oldest supported version
         include:
-          - node: 24
+          - os: ubuntu
+            node: 24
             pi: latest
+          - os: macos
+            node: 24
+            pi: locked
     # A new pi release may break things before we adapt; report it without blocking.
     continue-on-error: ${{ matrix.pi == 'latest' }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
@@ -54,7 +59,7 @@ jobs:
     name: Web demo
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -74,7 +79,7 @@ jobs:
     name: Pi Roam plugin
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: ^26.15.1

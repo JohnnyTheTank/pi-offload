@@ -1,5 +1,4 @@
 ---
-
 description: Makes a failing test suite pass without weakening the tests. Give it the test command and the package.
 thinking: high
 tools: read, grep, find, ls, edit, write, bash

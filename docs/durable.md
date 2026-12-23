@@ -23,17 +23,17 @@ for (const extension of [...yourExtensions, ...offload.extensions]) registry.ins
 // Open the harness with this registry, as you would without pi-offload.
 ```
 
-Pass your own copy of pi-durable. A second copy would build signals and documents your harness does not know.
+The sample needs `@earendil-works/pi-durable` and `@earendil-works/chord` in your project; pi-offload installs neither. Pass your own copy of pi-durable. A second copy would build signals and documents your harness does not know.
 
 Install the extensions in the given order. Your tools for files and commands (`createCodingTools()`) go before them. The first extension adds `grep`, `find` and `ls` for agents that name them. Leave it out if you have tools with these names.
 
 ### Options
 
-| Option   | What it does                                                                                                                                                                  |
-| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `config` | Settings over the defaults, or a function that returns them. A function is asked each time, so changes apply at once.                                                         |
-| `agents` | The agents `delegate` can use. Default: the built-in ones.                                                                                                                    |
-| `host`   | For hosts that create agents their own way: `prepare` sets up a subagent's conversation, `draft` shapes a message, `loadsModelsOnUse` skips the check whether a model exists. |
+| Option   | What it does                                                                                                                                                                                         |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `config` | Settings over the defaults, or a function that returns them. A function is asked each time, so changes apply at once, except turning `scratchpad` on or off, which is read when the tools are built. |
+| `agents` | The agents `delegate` can use. A function that returns them. Default: the built-in ones.                                                                                                             |
+| `host`   | For hosts that create agents their own way: `prepare` sets up a subagent's conversation, `draft` shapes a message, `loadsModelsOnUse` skips the check whether a model exists.                        |
 
 These settings work here: `subagentModel`, `models`, `defaultAgent`, `maxConcurrent`, `maxRetained`, `maxTurns`, `graceTurns`, `timeoutMinutes`, `verifyRetries`, `stallToolMinutes`, `stallIdleMinutes`, `resultMaxChars`, `scratchpad` and `delegationPrompt`. The others are about pi's sessions, files or terminal and do nothing. pi-offload does not read `offload.json` for you.
 

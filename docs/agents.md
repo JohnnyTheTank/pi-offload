@@ -13,7 +13,7 @@ An agent is a preset for subagents: a description the main agent reads, plus an 
 
 A file with the same name overrides a built-in agent.
 
-The prompt template `/review-loop <change>`, shipped with pi-offload, runs `worker` and `reviewer` in a loop: the worker makes the change (with a `verify` command if the project has a quick check), a reviewer reviews the uncommitted diff, and P0 or P1 findings go back to the same worker with `task_steer`. It stops when the reviewer says "Merge verdict: OK", or after three rounds.
+The prompt template `/review-loop <change>`, shipped with pi-offload, runs `worker` and `reviewer` in a loop: the worker makes the change (with a `verify` command if the project has a quick check), a reviewer reviews the uncommitted diff, and P0 or P1 findings go back to the same worker with `task_steer`. It stops when the reviewer finds nothing that blocks a merge (no P0 or P1), or after three rounds.
 
 ## Your own agents
 
@@ -31,7 +31,6 @@ Later rows win: a project agent overrides a user agent of the same name, a user 
 
 ```markdown
 ---
-
 name: migrator
 description: Migrates one module from the old API client to the new one, with tests
 model: anthropic/claude-sonnet-5-5:medium
@@ -70,12 +69,12 @@ pi-offload reads this from the packages pi has installed (`pi install`), not fro
 | `model`                      | the default subagent model  | `provider/id[:thinking]`, or `inherit` for the default.                                                                                                                                                                   |
 | `thinking`                   | from `model` or the default | `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`.                                                                                                                                                              |
 | `tier`                       | `standard`                  | `fast`, `standard` or `strong`: the [model tier](../README.md#model-routing) for this agent's tasks when the `delegate` call names none.                                                                                  |
-| `tools`                      | all tools of the main agent | A strict allowlist, as a comma-separated string or a YAML list. It applies to extension and MCP tools too: name those exactly, e.g. `mcp__github__search_code`.                                                           |
-| `verify`                     | none                        | A shell command pi-offload runs in the task's directory after each run, e.g. `npm test`. A failure goes back to the subagent to fix (`verifyRetries`); the outcome is in the result. The `delegate` call's `verify` wins. |
+| `tools`                      | all tools of the main agent | A strict allowlist, as a comma-separated string or a YAML list. It applies to extension and MCP tools too: name those exactly, e.g. `mcp__github__search_code`. pi-offload's own tools for subagents (scratchpad, `ask_question`, `watch`) stay available.                                                           |
+| `verify`                     | none                        | A shell command pi-offload runs in the task's directory after each run, e.g. `npm test`, for at most 10 minutes. A failure goes back to the subagent to fix (`verifyRetries`); the outcome is in the result. The `delegate` call's `verify` wins. |
 | `disallowed_tools`           | none                        | A denylist of tool names or patterns, applied after `tools`, extension and MCP tools included. Easier than an allowlist for "everything except `bash`".                                                                   |
 | `max_turns` (`maxTurns`)     | `maxTurns` from the config  | Turn limit for this agent. `0` means no limit.                                                                                                                                                                            |
 | `isolation`                  | `none`                      | `worktree` runs every task of this agent in its own git worktree.                                                                                                                                                         |
-| `prompt_mode` (`promptMode`) | `append`                    | `append` adds the body after pi-offload's subagent rules. `replace` uses only the body.                                                                                                                                   |
+| `prompt_mode` (`promptMode`) | `append`                    | `append` adds the body after pi-offload's subagent rules. `replace` uses the body instead of these rules.                                                                                                                                   |
 
 The field names match pi's subagent example and other pi subagent extensions, so many existing agent files work unchanged.
 
@@ -84,12 +83,26 @@ The field names match pi's subagent example and other pi subagent extensions, so
 For one task, the most specific setting wins:
 
 - **Model:** the `delegate` call's `model`, then the agent's `model`, then the model of the tier (the call's `tier`, else the agent's `tier`, else `standard`), then the [configured default](../README.md#models).
-- **Thinking level:** the same order as the model. Within one step, a separate `thinking` value wins over a level written into that step's model (`…:high`). If no step sets a level, the main agent's level applies.
+- **Thinking level:** the same order as the model. Within one step, a separate `thinking` value wins over a level written into that step's model (`…:high`). If no step sets a level, the main agent's level applies, with at most `low` for a `fast` task and at least `high` for a `strong` one.
 - **Isolation:** the `delegate` call's `isolation`, then the agent's `isolation`.
+
+## What one task can set
+
+The main agent fills in these parameters of `delegate`. You can ask for any of them in plain words ("in a worktree", "check it with npm test", "use Opus for this").
+
+| Parameter            | Meaning                                                                                                        |
+| -------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `title`, `task`      | A short label, and the complete instructions: the subagent does not see your conversation.                     |
+| `agent`              | The agent to use. Default: `defaultAgent` from the config.                                                     |
+| `cwd`                | Working directory, relative to the main agent's.                                                               |
+| `isolation`          | `worktree` for a [git worktree](worktrees.md) of its own.                                                      |
+| `verify`             | A shell command that checks the work. pi-offload runs it, for at most 10 minutes.                              |
+| `tier`               | `fast`, `standard` or `strong`. See [Model routing](../README.md#model-routing).                               |
+| `model`, `thinking`  | Only when you ask for a certain model or level.                                                                |
 
 ## What every subagent is told
 
-Unless an agent uses `prompt_mode: replace`, each subagent's system prompt ends with these rules:
+A subagent's system prompt is pi's own, with your `APPEND_SYSTEM.md` if you have one, then pi-offload's rules, then the agent's prompt, then a note about the worktree if the task has one. An agent with `prompt_mode: replace` leaves out the rules:
 
 - Work autonomously to completion. For details the task leaves open, make reasonable assumptions and state them.
 - Ask with `ask_question` about decisions that are not its own (scope, behaviour users would notice, anything risky or hard to undo), and keep doing the rest meanwhile.

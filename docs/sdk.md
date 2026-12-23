@@ -45,21 +45,21 @@ A complete example with a terminal UI is [demo/sdk-host.ts](../demo/sdk-host.ts)
 
 `createOffload(options)`. All options are optional.
 
-| Option             | Default                           | Meaning                                                                              |
-| ------------------ | --------------------------------- | ------------------------------------------------------------------------------------ |
-| `config`           | —                                 | Settings from [configuration.md](configuration.md). They override the config files.  |
-| `configFiles`      | `true`                            | Read `offload.json` files. `false` uses only defaults and `config`.                  |
-| `agentDir`         | `getAgentDir()`                   | pi's config directory: config file, agents, saved subagent sessions.                 |
-| `model`            | see [Models](../README.md#models) | Subagent model: a `Model` object or `"provider/id[:thinking]"`.                      |
-| `thinkingLevel`    | the main agent's                  | Subagent thinking level when the model spec has none.                                |
-| `modelRuntime`     | the main session's                | Model runtime (providers and credentials) for subagents.                             |
-| `subagent`         | —                                 | How subagent sessions are built; see below.                                          |
-| `workspace`        | git worktrees                     | A `WorkspaceProvider` for `isolation: "worktree"`, or `false` to disable isolation.  |
-| `delegationPrompt` | built in                          | Text appended to the main system prompt, or `false` for none.                        |
-| `commands`         | `true`                            | Register `/tasks`, `/steer`, `/cancel`, `/offload` and the shortcut.                 |
-| `resultBatchMs`    | `500`                             | Results finishing within this window are delivered as one message. Failures skip it. |
-| `waitForTasks`     | print and json mode               | Hold the end of the main run until the tasks are done and hand their results over.   |
-| `createSession`    | SDK sessions                      | Replace how a subagent is created, e.g. with a fake in tests (`SessionFactory`).     |
+| Option             | Default                           | Meaning                                                                                                                |
+| ------------------ | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `config`           | —                                 | Settings from [configuration.md](configuration.md). They override the config files.                                    |
+| `configFiles`      | `true`                            | Read `offload.json` files. `false` uses only defaults and `config`.                                                    |
+| `agentDir`         | `getAgentDir()`                   | pi's config directory: config file, agents, saved subagent sessions.                                                   |
+| `model`            | see [Models](../README.md#models) | Subagent model: a `Model` object or `"provider/id[:thinking]"`.                                                        |
+| `thinkingLevel`    | the main agent's                  | Subagent thinking level when the model spec has none.                                                                  |
+| `modelRuntime`     | the main session's                | Model runtime (providers and credentials) for subagents.                                                               |
+| `subagent`         | —                                 | How subagent sessions are built; see below.                                                                            |
+| `workspace`        | git worktrees                     | A `WorkspaceProvider` for `isolation: "worktree"`, or `false` to disable isolation.                                    |
+| `delegationPrompt` | built in                          | Text appended to the main system prompt, or `false` for none.                                                          |
+| `commands`         | `true`                            | Register `/tasks`, `/steer`, `/cancel`, `/scratchpad`, `/offload` and the shortcut.                                    |
+| `resultBatchMs`    | `500`                             | Results finishing within this window are delivered as one message. Failures skip it.                                   |
+| `waitForTasks`     | only in `pi -p` and `--mode json` | Hold the end of the main run until the tasks are done and hand their results over. Off in SDK hosts unless you set it. |
+| `createSession`    | SDK sessions                      | Replace how a subagent is created, e.g. with a fake in tests (`SessionFactory`).                                       |
 
 `subagent` options:
 
@@ -103,19 +103,19 @@ pi's MCP extension reads `mcp.json` from `getAgentDir()`, the directory in `PI_C
 
 Events (`tasks.on(name, listener)`):
 
-| Event        | Arguments           | When                                                       |
-| ------------ | ------------------- | ---------------------------------------------------------- |
-| `created`    | `task`              | A task was added.                                          |
-| `started`    | `task`              | A run started (the first one or a continuation).           |
-| `update`     | `task`              | Anything changed: status, activity, usage.                 |
-| `transcript` | `task, entry`       | A transcript entry was added.                              |
-| `steered`    | `task, message, by` | A message was sent to the task.                            |
-| `usage`      | `task, report`      | One subagent model call finished (provider, model, usage). |
-| `finished`   | `task`              | A run ended: `done`, `failed` or `cancelled`.              |
-| `read`       | `task`              | The main agent got the result (`markRead`).                |
-| `stalled`    | `task, reason`      | A running task seems stuck (long tool call, no progress).  |
+| Event        | Arguments           | When                                                         |
+| ------------ | ------------------- | ------------------------------------------------------------ |
+| `created`    | `task`              | A task was added.                                            |
+| `started`    | `task`              | A run started (the first one or a continuation).             |
+| `update`     | `task`              | Anything changed: status, activity, usage.                   |
+| `transcript` | `task, entry`       | A transcript entry was added.                                |
+| `steered`    | `task, message, by` | A message was sent to the task.                              |
+| `usage`      | `task, report`      | One subagent model call finished (provider, model, usage).   |
+| `finished`   | `task`              | A run ended: `done`, `failed`, `cancelled` or `interrupted`. |
+| `read`       | `task`              | The main agent got the result (`markRead`).                  |
+| `stalled`    | `task, reason`      | A running task seems stuck (long tool call, no progress).    |
 
-Other extensions get the same events through `pi.events` (names in `OFFLOAD_EVENTS`):
+Other extensions get these through `pi.events` (names in `OFFLOAD_EVENTS`). `transcript` and `read` are only on `offload.tasks`:
 
 | `pi.events` name                                                            | Payload                                                                         |
 | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
@@ -146,17 +146,25 @@ The scheduler gets the queued tasks (oldest first), the running tasks and the nu
 
 ## A task
 
-| Field                               | Description                                                                                 |
-| ----------------------------------- | ------------------------------------------------------------------------------------------- |
-| `id`, `title`, `prompt`, `cwd`      | As given to `delegate`. `cwd` is the worktree path for isolated tasks.                      |
-| `agent`, `modelLabel`               | The agent and `provider/id:thinking` used.                                                  |
-| `status`                            | `queued`, `running`, `done`, `failed`, `cancelled` or `interrupted` (stopped by a restart). |
-| `activity`                          | What it is doing now, e.g. `bash npm test`.                                                 |
-| `turns`, `toolCalls`, `usage`       | Counters; `usage` is `{ input, output, cost }`.                                             |
-| `resultText`, `resultFile`, `error` | The last run's outcome.                                                                     |
-| `runs`, `steers`                    | Number of runs, and messages sent to the task.                                              |
-| `worktree`                          | Branch, path, base commit, commits and diffstat for isolated tasks.                         |
-| `sessionFile`                       | The saved subagent session, if `persistSessions` is on.                                     |
+| Field                               | Description                                                                                                   |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `id`, `title`, `prompt`, `cwd`      | As given to `delegate`. `cwd` stays the original directory for isolated tasks; they work in `worktree.path`.  |
+| `agent`, `modelLabel`               | The agent and `provider/id:thinking` used.                                                                    |
+| `status`                            | `queued`, `running`, `done`, `failed`, `cancelled` or `interrupted` (stopped by a restart or the time limit). |
+| `activity`                          | What it is doing now, e.g. `bash npm test`.                                                                   |
+| `turns`, `toolCalls`, `usage`       | Counters; `usage` is `{ input, output, cacheRead, cost }`, with cache reads apart from `input`.               |
+| `resultText`, `resultFile`, `error` | The last run's outcome.                                                                                       |
+| `runs`, `steers`                    | Number of runs, and messages sent to the task.                                                                |
+| `worktree`                          | Branch, path, base commit, commits and diffstat for isolated tasks.                                           |
+| `sessionFile`                       | The saved subagent session, if `persistSessions` is on.                                                       |
+| `question`                          | The open question of `ask_question`: `{ seq, text, to }`.                                                     |
+| `verify`                            | The outcome of the last check: `ok`, `exitCode`, `tail` and more.                                             |
+| `wrappedUp`                         | `turns` or `time` when the last run was asked to wrap up at a limit.                                          |
+| `contextPercent`, `compactions`     | How full the subagent's context is, and how often it was compacted.                                           |
+
+## Without pi's SDK
+
+`pi-offload/core` has the parts that need no pi package: the types, config, agent files, limits, scratchpad, worktrees, `watch`, and the texts and tool descriptions the models read. Use it to build an engine of your own. `pi-offload/durable` is one, see [durable.md](durable.md).
 
 ## Tests without an LLM
 

@@ -73,7 +73,7 @@ Agents with a tool allowlist (`tools:` in an agent file) get both scratchpad too
 
 - Nobody receives their own entries.
 - An entry with `to` reaches only the tasks it names.
-- Finished, failed or queued tasks are not woken by an entry. They see it when they run again, for example when you continue them.
+- Finished, failed or queued tasks are not woken by an entry. They see it when they run again, for example when you continue them. The one exception is the answer to a finished task's open [question](#questions): it continues the task.
 - A subagent gets new entries after a turn in which it called tools, all of them in one message. An entry that arrives while it writes its final report waits for its next run, so it costs no extra turn and the report stays the task's result.
 - Entries that reached a task show in its transcript in the task browser, marked with ✉.
 
@@ -88,7 +88,7 @@ Agents with a tool allowlist (`tools:` in an agent file) get both scratchpad too
 
 - A subagent can write at most 30 entries in 10 minutes. After that the tool fails and asks it to write less often. A task that watches something for hours can keep reporting.
 - Entries are at most 2000 characters, topics at most 60.
-- Entries never wake a subagent. One that is waiting for an answer from another task has to check again itself. Only the main agent is woken, and only by entries a task addresses to it.
+- An entry wakes only a reader it is addressed to: the main agent, a task that waits in [`watch`](watching.md) (the entry ends its wait), and a finished task whose open question it answers.
 - A filtered `scratchpad_read` (`topic`, or a `since`/`limit` that skips entries) does not mark older entries as read.
 
 ## Persistence
@@ -99,11 +99,11 @@ The scratchpad belongs to the main session. Entries and each task's read positio
 
 `scratchpad` in [offload.json](configuration.md):
 
-| Value              | Effect                                                                                                  |
-| ------------------ | ------------------------------------------------------------------------------------------------------- |
-| `"push"` (default) | As described above.                                                                                     |
-| `"pull"`           | No delivery while a subagent runs. It sees unread entries when a run starts and with `scratchpad_read`. |
-| `"off"`            | No scratchpad tools for subagents or the main agent, and `/scratchpad` reports that it is off.          |
+| Value              | Effect                                                                                                           |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `"push"` (default) | As described above.                                                                                              |
+| `"pull"`           | No delivery while a subagent runs. It sees unread entries when a run starts and with `scratchpad_read`.          |
+| `"off"`            | No scratchpad tools for subagents or the main agent and no `ask_question`. `/scratchpad` reports that it is off. |
 
 ## In SDK hosts
 
