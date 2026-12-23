@@ -33,16 +33,14 @@ To publish again after a failed run, use "Re-run failed jobs" on GitHub, or star
 
 ## The Pi Roam plugin
 
-The same steps with these differences. The package is new on npm too, so start with [A new package](#a-new-package).
+The same steps with these differences:
 
-- The version is in `roam/package.json`, the changelog is `roam/CHANGELOG.md`, and the links at its end are not needed.
+- The version is in `roam/package.json` and `roam/plugin.json`, the changelog is `roam/CHANGELOG.md`, and the links at its end are not needed.
 - The release is `roam-vX.Y.Z` and must not become the repository's latest release:
 
   ```bash
   notes=$(node scripts/release-notes.ts roam) && gh release create roam-vX.Y.Z --target main --title "Pi Roam plugin vX.Y.Z" --latest=false --notes "$notes"
   ```
-
-- With the first release, change "Install" in [roam/README.md](../roam/README.md): it still says the package is not on npm.
 
 ## Setting it up, once
 
