@@ -51,10 +51,12 @@ export type {
 	ScratchpadAuthor,
 	ScratchpadEntry,
 	Task,
+	TaskQuestion,
 	TaskStatus,
 	TaskUsage,
 	ThinkingLevel,
 	TranscriptEntry,
+	VerifyResult,
 	WorkspaceProvider,
 	WorktreeInfo,
 } from "./core/types.ts";

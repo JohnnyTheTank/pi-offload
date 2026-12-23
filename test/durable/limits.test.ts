@@ -101,8 +101,10 @@ describe("limits", () => {
 	it("tells the main agent when a subagent repeats itself without progress", async () => {
 		const h = await openHarness({
 			cwd: folder(),
-			config: { stallIdleMinutes: 0.7 / 60, maxTurns: 12 },
-			child: ({ text }) => (text.includes("turn limit") ? say("ok") : use(["bash", { command: "sleep 0.1" }])),
+			// The first call is progress. On a busy machine it can take a while, and a stretch without progress
+			// before it would be reported on its own: keep the limit well above that, and the repeats above the limit.
+			config: { stallIdleMinutes: 2 / 60, maxTurns: 12 },
+			child: ({ text }) => (text.includes("turn limit") ? say("ok") : use(["bash", { command: "sleep 0.3" }])),
 		});
 		await h.start({ task: "x" });
 		await h.until("t1", "done");

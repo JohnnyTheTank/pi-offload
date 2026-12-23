@@ -33,7 +33,7 @@ import {
 import type { Actor, ScratchpadEntry, Task, ThinkingLevel, WorkspaceProvider } from "./core/types.ts";
 import { createGitWorkspace } from "./core/worktree.ts";
 import { registerCommands } from "./extension/commands.ts";
-import { configReport, doctorReport } from "./extension/doctor.ts";
+import { configReport, doctorReport, otherDelegationTools } from "./extension/doctor.ts";
 import {
 	SCRATCHPAD_MESSAGE,
 	SCRATCHPAD_TASK_TOOLS,
@@ -335,7 +335,10 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 		const doctor = (ctx: ExtensionContext) => {
 			let model: { label?: string; error?: string };
 			try {
-				model = { label: specLabel(buildSpec(ctx, { title: "doctor", task: "" })) };
+				const spec = buildSpec(ctx, { title: "doctor", task: "" });
+				// Without credentials pi's current model is a placeholder, "unknown/unknown".
+				if (spec.model?.provider === "unknown") throw new Error("none. Log in with /login or set an API key");
+				model = { label: specLabel(spec) };
 			} catch (err) {
 				model = { error: (err as Error).message };
 			}
@@ -348,7 +351,8 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 				tasks,
 				sharedRuntime: !!(options.modelRuntime ?? runtimeOf(ctx)),
 				model,
-				tiers: tierLabels(ctx),
+				tiers: model.error ? [] : tierLabels(ctx),
+				otherDelegation: otherDelegationTools(pi.getAllTools()),
 				extensionPaths: config().extensions === "inherit" ? extensionPaths() : [],
 				sessionDir,
 				scratchpad: { mode: config().scratchpad, entries: pad.size },
@@ -411,11 +415,22 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 		let reports = false;
 		let mainBusy = false;
 		let batchTimer: NodeJS.Timeout | undefined;
+		/** Writes a result that a message of `max` characters would cut to a file, so its end is not lost. */
+		const keepFullResult = (task: Task, max: number) => {
+			if (task.resultFile || !task.resultText || task.resultText.length <= max) return;
+			try {
+				task.resultFile = writeResultFile(task, sessionDir);
+			} catch {
+				// The message has the beginning, and task_status shows more.
+			}
+		};
 		/** The message that hands `batch` to the main agent. The tasks count as read from then on. */
 		const resultsMessage = (
 			batch: Task[],
 			max = Math.max(1000, Math.floor(config().resultMaxChars / batch.length)),
 		) => {
+			// Several results share the limit, so one that would fit alone may be cut here.
+			for (const t of batch) keepFullResult(t, max);
 			const content = batch
 				.map((t) =>
 					resultMessage(t, max, t.question || t.status === "interrupted" ? tasks.continueRefusal(t.id) : undefined, {
@@ -624,13 +639,8 @@ export function createOffload(options: OffloadOptions = {}): Offload {
 			return true;
 		};
 		const onFinished = (task: Task) => {
-			if (task.resultText && task.resultText.length > config().resultMaxChars) {
-				try {
-					task.resultFile = writeResultFile(task, sessionDir);
-				} catch {
-					task.resultFile = undefined;
-				}
-			}
+			task.resultFile = undefined; // of an earlier run
+			keepFullResult(task, config().resultMaxChars);
 			// Its answer came while it wrote its report: it goes on, and reports once at the end.
 			const resumed = resumeIfAnswered(task);
 			persist(task);

@@ -58,6 +58,7 @@ describe("pi-offload extension", () => {
 	let main: AgentSession;
 	let mainSystem: string[];
 	let subTools: Record<string, string[]>;
+	let subSystem: string[];
 	let events: { name: string; id: string }[];
 	let release: () => void;
 	let gate: Promise<void>;
@@ -105,6 +106,7 @@ describe("pi-offload extension", () => {
 
 		mainSystem = [];
 		subTools = {};
+		subSystem = [];
 		events = [];
 		gate = new Promise<void>((r) => (release = r));
 		gate2 = new Promise<void>((r) => (release2 = r));
@@ -120,6 +122,7 @@ describe("pi-offload extension", () => {
 				const firstUser = textOf(context.messages.find((m) => m.role === "user")?.content);
 				const results = context.messages.filter((m) => m.role === "toolResult");
 				subTools[firstUser] ??= declaredTools(context);
+				subSystem.push(system);
 				if (firstUser.includes("WRITE") && results.length === 0) {
 					return fauxAssistantMessage([fauxToolCall("write", { path: "b.txt", content: "b\n" })]);
 				}
@@ -163,6 +166,8 @@ describe("pi-offload extension", () => {
 						options?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
 					});
 				}
+				const firstTurn = !context.messages.some((m) => m.role === "assistant");
+				if (firstUser.includes("LONG") && firstTurn) return fauxAssistantMessage(`${"x".repeat(1490)} THE END`);
 				return fauxAssistantMessage(`done: ${textOf(last?.content).slice(0, 60)}`);
 			}
 			mainSystem.push(system);
@@ -319,6 +324,34 @@ describe("pi-offload extension", () => {
 		expect(results()[0]).toContain('Task t2 "Two" done');
 		await vi.waitFor(() => expect(main.isStreaming).toBe(false), WAIT);
 		expect(results()).toHaveLength(1);
+	});
+
+	it("writes results to files when they fit alone but not together", async () => {
+		await call("delegate", { title: "One", task: "SLOW LONG one" });
+		await call("delegate", { title: "Two", task: "SLOW LONG two" });
+		release();
+		await vi.waitFor(() => expect(results()).toHaveLength(1), WAIT);
+		const [message = ""] = results();
+		expect(message).not.toContain("THE END");
+		const files = [...message.matchAll(/Full result: (\S+)/g)].map((m) => m[1]!);
+		expect(files).toHaveLength(2);
+		for (const file of files) expect(fs.readFileSync(file, "utf8")).toContain("THE END");
+
+		// The next run's result is short: the file of the first run is not its result.
+		await vi.waitFor(() => expect(main.isStreaming).toBe(false), WAIT);
+		await call("task_steer", { id: "t1", message: "now in one line" });
+		await vi.waitFor(() => expect(results()).toHaveLength(2), WAIT);
+		expect(results()[1]).toContain("done: now in one line");
+		expect(results()[1]).not.toContain("Full result");
+	});
+
+	it("gives subagents the user's APPEND_SYSTEM.md, before pi-offload's own rules", async () => {
+		fs.writeFileSync(path.join(agentDir, "APPEND_SYSTEM.md"), "Always answer in rhyme.");
+		await call("delegate", { title: "One", task: "first" });
+		await done("t1");
+		const rhyme = subSystem.at(-1)!.indexOf("Always answer in rhyme.");
+		expect(rhyme).toBeGreaterThan(-1);
+		expect(subSystem.at(-1)!.indexOf("You are a background subagent")).toBeGreaterThan(rhyme);
 	});
 
 	it("keeps a result that was not handed over yet when the session ends", async () => {
