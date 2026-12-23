@@ -30,7 +30,7 @@ export interface TaskManagerOptions {
 	createSession: SessionFactory;
 	/** Subagents running at the same time. Default 4. */
 	maxConcurrent?: number;
-	/** Finished tasks whose sessions stay loaded. Older ones are released (resumable if saved). Default 20. */
+	/** Finished tasks whose sessions stay loaded. Older ones are released (resumable if saved). Default 8. */
 	maxRetained?: number;
 	/** Needed for tasks with `isolation: "worktree"`. */
 	workspace?: WorkspaceProvider;

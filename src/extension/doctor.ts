@@ -1,5 +1,5 @@
 /** `/offload doctor` and `/offload config`: what pi-offload sees and what is wrong. */
-import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { getAgentDir, VERSION } from "@earendil-works/pi-coding-agent";
 import type { AgentCatalog } from "../core/agents.ts";
@@ -20,6 +20,8 @@ export interface DoctorInput {
 	/** One line per model tier, e.g. "fast: google/gemini-flash:low". */
 	tiers?: string[];
 	extensionPaths: string[];
+	/** Tools of other extensions that start subagents too, e.g. "subagent (/path/to/extension)". */
+	otherDelegation?: string[];
 	sessionDir?: string;
 	scratchpad?: { mode: "push" | "pull" | "off"; entries: number };
 }
@@ -28,9 +30,48 @@ const ok = (text: string) => `  ✓ ${text}`;
 const warn = (text: string) => `  ! ${text}`;
 const info = (text: string) => `    ${text}`;
 
+/** The oldest pi the tests run against. */
+const MIN_PI = "1.10.0";
+
+/** Names under which other extensions offer subagents. */
+const DELEGATION_TOOLS = /^(subagents?|agent|task|spawn_?agent|dispatch_?agent)$/i;
+
+/** This package's version. package.json is two levels up from `src/extension` and from `dist/extension`. */
+export function offloadVersion(): string {
+	try {
+		const file = new URL("../../package.json", import.meta.url);
+		return String((JSON.parse(readFileSync(file, "utf8")) as { version?: string }).version ?? "unknown");
+	} catch {
+		return "unknown"; // bundled into a host
+	}
+}
+
+/** Whether version `a` is older than `b`. Pre-release tags are ignored. */
+export function olderThan(a: string, b: string): boolean {
+	const parts = (v: string) => v.split(/[-+]/)[0]!.split(".").map(Number);
+	const [x, y] = [parts(a), parts(b)];
+	for (let i = 0; i < 3; i++) {
+		const diff = (x[i] ?? 0) - (y[i] ?? 0);
+		if (diff) return diff < 0;
+	}
+	return false;
+}
+
+/** Tools of other extensions that start subagents too. With two, the main agent has to choose. */
+export function otherDelegationTools(tools: readonly { name: string; sourceInfo?: { path?: string } }[]): string[] {
+	return tools
+		.filter((t) => DELEGATION_TOOLS.test(t.name))
+		.map((t) => (t.sourceInfo?.path ? `${t.name} (${t.sourceInfo.path})` : t.name));
+}
+
 export async function doctorReport(input: DoctorInput): Promise<string> {
 	const { config } = input.config;
-	const lines: string[] = [`pi-offload doctor (pi ${VERSION}, node ${process.versions.node})`, ""];
+	const lines: string[] = [
+		`pi-offload doctor (pi-offload ${offloadVersion()}, pi ${VERSION}, node ${process.versions.node}, ${process.platform})`,
+		"",
+	];
+	if (olderThan(VERSION, MIN_PI))
+		lines.push(warn(`pi ${VERSION} is older than ${MIN_PI}, the oldest version pi-offload is tested with`), "");
 
 	lines.push("Model");
 	if (input.model.error) lines.push(warn(`default subagent model: ${input.model.error}`));
@@ -67,6 +108,12 @@ export async function doctorReport(input: DoctorInput): Promise<string> {
 	if (path.resolve(input.agentDir) !== path.resolve(getAgentDir())) {
 		lines.push(
 			warn(`pi's MCP extension reads mcp.json from ${getAgentDir()}, not ${input.agentDir} (set PI_CODING_AGENT_DIR)`),
+		);
+	}
+	if (input.otherDelegation?.length) {
+		lines.push(
+			warn(`other extensions start subagents too: ${input.otherDelegation.join(", ")}`),
+			info("keep one of them, so the main agent has one way to delegate"),
 		);
 	}
 	if (input.extensionPaths.length) lines.push(info(`passed on from -e: ${input.extensionPaths.join(", ")}`));

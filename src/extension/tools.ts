@@ -36,6 +36,7 @@ export function registerTools(pi: ExtensionAPI, deps: ToolDeps): void {
 				agent: task.agent,
 				model: task.modelLabel,
 				tier: params.tier,
+				verify: spec.verify,
 			});
 		},
 	});

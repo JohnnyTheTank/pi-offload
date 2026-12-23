@@ -330,6 +330,10 @@ export class TaskBrowser implements Component, Focusable {
 			const head = `${sel ? th.fg("accent", "▶ ") : "  "}${th.fg(color, `${statusIcon(task.status)} ${task.id}`)}${agent} ${sel ? th.bold(task.title) : task.title}`;
 			const pad = Math.max(1, width - visibleWidth(head) - visibleWidth(stats));
 			lines.push(truncateToWidth(head + " ".repeat(pad) + th.fg("dim", stats), width));
+			if (task.question) {
+				lines.push(truncateToWidth(th.fg("warning", `     asks: ${oneLine(task.question.text, 200)}`), width));
+				continue;
+			}
 			const sub = task.activity ?? task.error ?? (task.resultText ? oneLine(task.resultText, 200) : "");
 			const model = task.modelLabel ? `${task.modelLabel}${sub ? " · " : ""}` : "";
 			lines.push(truncateToWidth(th.fg("dim", `     ${model}${sub}`), width));
@@ -354,6 +358,11 @@ export class TaskBrowser implements Component, Focusable {
 			header.push(
 				th.fg("dim", `branch ${task.worktree.branch}${task.worktree.removed ? "" : ` · ${task.worktree.path}`}`),
 			);
+		if (task.question) {
+			const { seq, to, text } = task.question;
+			const asks = `asks ${to.join(", ")} (#${seq}): ${text}`;
+			for (const line of wrapTextWithAnsi(asks, width).slice(0, 4)) header.push(th.fg("warning", line));
+		}
 		header.push(th.fg("borderMuted", "─".repeat(width)));
 
 		const entries = this.tasks.transcript(task.id);

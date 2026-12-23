@@ -2,8 +2,32 @@ import path from "node:path";
 import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
 import type { Task } from "../src/core/types.ts";
+import { offloadVersion, olderThan, otherDelegationTools } from "../src/extension/doctor.ts";
 import { createSubagentUi, DialogQueue } from "../src/extension/ui-proxy.ts";
 import { cliCapabilityFlags, cliPrintMode, runtimeOf, temporaryExtensionPaths } from "../src/sdk/compat.ts";
+
+describe("doctor helpers", () => {
+	it("knows its own version", () => {
+		expect(offloadVersion()).toMatch(/^\d+\.\d+\.\d+/);
+	});
+
+	it("compares versions by number, not by text", () => {
+		expect(olderThan("1.9.1", "1.10.0")).toBe(true);
+		expect(olderThan("1.10.0", "1.10.0")).toBe(false);
+		expect(olderThan("1.11.0-beta.1", "1.10.0")).toBe(false);
+		expect(olderThan("2.0", "1.10.0")).toBe(false);
+	});
+
+	it("finds tools of other subagent extensions, but not its own", () => {
+		const tools = [
+			{ name: "delegate" },
+			{ name: "task_status" },
+			{ name: "subagent", sourceInfo: { path: "/ext/pi-subagents/index.js" } },
+			{ name: "Agent" },
+		];
+		expect(otherDelegationTools(tools)).toEqual(["subagent (/ext/pi-subagents/index.js)", "Agent"]);
+	});
+});
 
 describe("subagent UI proxy", () => {
 	const task = { id: "t2", title: "Deploy" } as Task;

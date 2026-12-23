@@ -21,6 +21,23 @@ describe("tool renderers", () => {
 		expect(render(toolRenderers("task_cancel").renderCall({ id: "t2" }, theme))).toContain("cancel t2");
 	});
 
+	it("shows a started task in one line, without what the text tells the model", () => {
+		const r = toolRenderers("delegate");
+		const result = {
+			content: [{ type: "text", text: "Task t1 started. Tell the user briefly and end your turn; do not wait." }],
+			details: { id: "t1", status: "running", model: "faux/brain:low", verify: "npm test" },
+		};
+		expect(render(r.renderResult(result, { expanded: false }, theme))).toBe(
+			"t1 started · faux/brain:low · verify: npm test",
+		);
+		expect(render(r.renderResult(result, { expanded: true }, theme))).toContain("Tell the user briefly");
+		const queued = { ...result, details: { id: "t2", status: "queued" } };
+		expect(render(r.renderResult(queued, { expanded: false }, theme))).toBe("t2 queued");
+		// An error has no details: show its text.
+		const failed = { content: [{ type: "text", text: 'Unknown agent "x"' }] };
+		expect(render(r.renderResult(failed, { expanded: false }, theme))).toBe('Unknown agent "x"');
+	});
+
 	it("collapses long status output unless expanded", () => {
 		const r = toolRenderers("task_status");
 		const result = { content: [{ type: "text", text: Array.from({ length: 10 }, (_, i) => `line ${i}`).join("\n") }] };

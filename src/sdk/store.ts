@@ -2,7 +2,7 @@
  * Persistence: where subagent sessions and full results are saved, how old ones are cleaned up,
  * and how a saved session is turned back into a transcript.
  */
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { readdir, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -24,12 +24,17 @@ export function sessionDirFor(agentDir: string, parentSessionId: string): string
 	return path.join(offloadDir(agentDir), "sessions", parentSessionId.replace(/[^\w.-]/g, "_"));
 }
 
+/** Results of sessions that are not saved, for this process. */
+let tempResults: string | undefined;
+
 /**
  * Writes the full result of a run to a markdown file and returns its path.
  * `dir` is the task's session directory, or the OS temp dir when sessions are not saved.
  */
 export function writeResultFile(task: Readonly<Task>, dir?: string): string {
-	const target = path.join(dir ?? path.join(os.tmpdir(), "pi-offload"), "results");
+	// Task ids start at t1 in every session: without a session's directory, keep processes apart.
+	if (!dir) dir = tempResults ??= mkdtempSync(path.join(os.tmpdir(), "pi-offload-"));
+	const target = path.join(dir, "results");
 	mkdirSync(target, { recursive: true });
 	const file = path.join(target, `${task.id}-run${task.runs}.md`);
 	writeFileSync(file, `# ${task.id}: ${task.title}\n\n${task.resultText ?? ""}\n`, "utf8");

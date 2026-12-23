@@ -38,6 +38,19 @@ const press = (b: TaskBrowser, ...keys: string[]) => {
 };
 
 describe("task browser", () => {
+	it("shows what a task asks, in the list and in its detail", async () => {
+		const { tasks, tui, done, handles } = setup();
+		tasks.start({ title: "Format", prompt: "format the code", cwd: "/r" });
+		await vi.waitFor(() => expect(handles.size).toBe(1));
+		tasks.ask("t1", { seq: 3, text: "Tabs or spaces?", to: ["main"] });
+		const browser = new TaskBrowser(tasks, tui, theme, done);
+		expect(browser.render(100).map(strip).join("\n")).toContain("asks: Tabs or spaces?");
+		press(browser, "\r");
+		expect(browser.render(100).map(strip).join("\n")).toContain("asks main (#3): Tabs or spaces?");
+		browser.dispose();
+		await tasks.shutdown();
+	});
+
 	it("lists tasks, opens a transcript, steers and cancels from the keyboard", async () => {
 		const { tasks, tui, done, handles } = setup();
 		tasks.start({ title: "Refactor parser", prompt: "refactor the parser", cwd: "/r", agent: "scout" });

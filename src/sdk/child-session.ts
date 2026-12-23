@@ -118,7 +118,11 @@ export function createSdkSessionFactory(options: SubagentOptions = {}): SessionF
 			noPromptTemplates: true,
 			noThemes: true,
 			packageCommandOutput: "capture",
-			appendSystemPrompt: subagentPromptParts(spec, options, task.worktree?.branch),
+			// Not `appendSystemPrompt`: with it pi would leave out the user's APPEND_SYSTEM.md.
+			appendSystemPromptOverride: (base: string[]) => [
+				...base,
+				...subagentPromptParts(spec, options, task.worktree?.branch),
+			],
 		});
 		await loader.reload();
 

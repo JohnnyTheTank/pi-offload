@@ -76,6 +76,14 @@ function resultText(result: ToolResultLike): string {
 		.join("\n");
 }
 
+/** What the user sees of a `delegate` result: the text itself tells the model what to do next. */
+function delegatedLine(details: unknown): string | undefined {
+	const d = (details ?? {}) as { id?: string; status?: TaskStatus; model?: string; verify?: string };
+	if (!d.id) return undefined;
+	const parts = [`${d.id} ${d.status === "queued" ? "queued" : "started"}`, d.model, d.verify && `verify: ${d.verify}`];
+	return parts.filter(Boolean).join(" · ");
+}
+
 /** renderCall/renderResult for the offload tools, keyed by tool name. */
 export function toolRenderers(
 	name:
@@ -138,6 +146,8 @@ export function toolRenderers(
 			}
 		},
 		renderResult(result: ToolResultLike, options: { expanded: boolean }, theme: Theme) {
+			const started = name === "delegate" && !options.expanded ? delegatedLine(result.details) : undefined;
+			if (started) return new Text(theme.fg("toolOutput", started), 0, 0);
 			const text = resultText(result);
 			const lines = text.split("\n");
 			const collapsible = name === "task_status" || name === "scratchpad_read";

@@ -32,5 +32,5 @@ A dispatcher agent gave you this task; the user is not watching you directly.
 export function worktreePrompt(branch: string): string {
 	return `## Isolated worktree
 
-You work in your own git worktree on branch \`${branch}\`. Changes stay on this branch; they are committed for you when you finish. Uncommitted changes of the main checkout are not visible here. Dependencies (node_modules, build output) may be missing: install them if you need them.`;
+You work in your own git worktree on branch \`${branch}\`. Changes stay on this branch; they are committed for you when you finish. It started from the main checkout as it was then, uncommitted changes included; later changes there are not visible here. Ignored files (node_modules, build output, .env) are missing: install or create what you need.`;
 }
