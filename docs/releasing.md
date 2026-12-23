@@ -33,7 +33,7 @@ To publish again after a failed run, use "Re-run failed jobs" on GitHub, or star
 
 ## The Pi Roam plugin
 
-The same steps with these differences:
+The same steps with these differences. The package is new on npm too, so start with [A new package](#a-new-package).
 
 - The version is in `roam/package.json`, the changelog is `roam/CHANGELOG.md`, and the links at its end are not needed.
 - The release is `roam-vX.Y.Z` and must not become the repository's latest release:
@@ -66,21 +66,28 @@ The same steps with these differences:
    gh api repos/JohnnyTheTank/pi-offload/environments/release/deployment-branch-policies -f name="roam-v*" -f type=tag
    ```
 
-### The first release of a package
+### A new package
 
-npm can trust a workflow only for a package that exists, so the very first release needs a token.
+npm can trust a workflow only for a package that exists. So publish a new package once by hand, as a pre-release. The first real version then comes from the workflow, with provenance. No access token is needed, only your npm login with two-factor authentication. The `npm trust` command needs npm 11.15 or later.
 
-1. On npmjs.com, create a granular access token that may read and write all packages and bypasses two-factor authentication. Let it expire after a few days. Save it as a secret of the environment:
-
-   ```bash
-   gh secret set NPM_TOKEN --env release --repo JohnnyTheTank/pi-offload
-   ```
-
-2. Release as above.
-3. Delete the token on npmjs.com, and the secret:
+1. In a fresh clone, set a pre-release version and publish it (for the plugin in `roam/`):
 
    ```bash
-   gh secret delete NPM_TOKEN --env release --repo JohnnyTheTank/pi-offload
+   npm login
+   npm version 0.8.0-rc.0 --no-git-tag-version
+   npm publish --tag next --provenance=false
    ```
 
-4. On npmjs.com, open the package's Settings → Trusted publishing and add GitHub Actions with user `JohnnyTheTank`, repository `pi-offload`, environment `release`, and workflow `release.yml` (`release-roam.yml` for the plugin). Allow `npm publish`; by default only `npm stage publish` is allowed. The entry expires if nothing is published with it within two days, so add it right before the second release.
+2. Let npm trust the workflow. For the plugin, use `pi-offload-roam` and `release-roam.yml`:
+
+   ```bash
+   npm trust github pi-offload --repo JohnnyTheTank/pi-offload --file release.yml --env release --allow-publish
+   ```
+
+3. Release as above within two days. The trust expires if nothing is published with it by then.
+4. On npmjs.com, open the package's Settings → Publishing access and select "Require two-factor authentication and disallow tokens". From then on a stolen token cannot publish. The workflow is not affected, because Trusted Publishing uses no such token.
+5. Log out on your computer:
+
+   ```bash
+   npm logout
+   ```

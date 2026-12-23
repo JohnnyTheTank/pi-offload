@@ -4,7 +4,7 @@ All notable changes to pi-offload are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
-## [0.8.0]
+## [0.8.0] - 2026-12-23
 
 The first release on npm.
 
