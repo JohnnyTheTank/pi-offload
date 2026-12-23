@@ -12,26 +12,27 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: ^26.15.1
-          cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            roam/package-lock.json
+          package-manager-cache: false # no cache from other runs in what gets published
           registry-url: https://registry.npmjs.org
+      - name: Check the tag and the changelog
+        run: |
+          version=$(node -p "require('./roam/package.json').version")
+          git fetch --tags --force
+          tagged=$(git rev-parse --verify --quiet "roam-v$version^{commit}") || { echo "Tag roam-v$version is missing"; exit 1; }
+          [ "$tagged" = "$(git rev-parse HEAD)" ] || { echo "Tag roam-v$version is not this commit. Run the workflow on the tag."; exit 1; }
+          grep -q "^## \\[$version\\]" roam/CHANGELOG.md || { echo "roam/CHANGELOG.md has no section for $version"; exit 1; }
       - run: npm ci
       - run: npm run build:roam
       - run: npm ci
         working-directory: roam
       - run: npm run check && npm test && npm run test:page
         working-directory: roam
-      - name: Check that the tag matches package.json
-        run: |
-          version=$(node -p "require('./roam/package.json').version")
-          git fetch --tags
-          git rev-parse "roam-v$version" >/dev/null 2>&1 || { echo "Tag roam-v$version is missing"; exit 1; }
+      # npm trusts this workflow (trusted publishing), so no token is needed. NPM_TOKEN is only for the
+      # very first release, when the package does not exist yet and cannot trust anyone.
       - run: npm publish --provenance --access public
         working-directory: roam
         env:

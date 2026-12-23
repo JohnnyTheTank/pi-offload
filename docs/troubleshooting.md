@@ -18,7 +18,7 @@ Start with `/offload doctor`. It shows the pi and Node versions, the default sub
 
 ## "No credentials" or the wrong provider in subagents
 
-Subagents share the main session's model runtime. If `/offload doctor` says it could not reach it, subagents use `~/.pi/agent/auth.json` and environment variables instead. Log in there with `pi /login`, or pass `modelRuntime` in an SDK host. A subagent model from another provider (`--subagent-model`) needs its own credentials.
+Subagents share the main session's model runtime. If `/offload doctor` says it could not reach it, subagents use `~/.pi/agent/auth.json` and environment variables instead. Log in with `pi auth login <provider>` (or `/login` inside pi), or pass `modelRuntime` in an SDK host. A subagent model from another provider (`--subagent-model`) needs its own credentials.
 
 ## A task stopped with "turn limit"
 
@@ -26,16 +26,17 @@ The subagent reached `maxTurns`, was asked to wrap up, and did not finish within
 
 ## Tasks were "interrupted"
 
-The session that owned them ended: you used `/reload`, `/new`, `/resume`, `/fork`, or quit. Resume the session and `/steer <id> <message>` to continue. This works only with `persistSessions` on, which is the default.
+Either the session that owned them ended (you used `/reload`, `/new`, `/resume`, `/fork`, or quit), or the task went on working after its time limit (`timeoutMinutes`). The task's error says which. Resume the session if it ended, and `/steer <id> <message>` to continue. After a restart this works only with `persistSessions` on, which is the default.
 
 ## "cannot be continued"
 
-The task's session was released (more than `maxRetained` finished tasks) and not saved, because `persistSessions` is `false`. Start a new task instead.
+The task has no session to go on with. Either it was released (more than `maxRetained` finished tasks) and not saved, because `persistSessions` is `false`, or the task ended before its session existed, for example because its worktree or model could not be set up. Start a new task instead.
 
 ## Worktree errors
 
-- "needs a git repository": the working directory is not inside a repository, or the repository has no commits.
-- A subagent in a worktree misses files: uncommitted and ignored files are not in the worktree. Commit first, or let the subagent install dependencies.
+- "needs a git repository": the working directory is not inside a repository.
+- "needs at least one commit": the repository is empty. Commit something first.
+- A subagent in a worktree misses files: ignored files (`node_modules`, build output, `.env`) are not copied, and changes you make after the task started do not reach it. Let the subagent install or create what it needs. Uncommitted changes from before the start are there.
 - Leftover `offload/*` worktrees after a crash: `/offload doctor` lists them with the command to remove each.
 
 ## Two tasks overwrote each other's changes
@@ -44,9 +45,9 @@ Without isolation, subagents share the working tree. Use `isolation: "worktree"`
 
 ## Tasks don't use the scratchpad, or use it too much
 
-Subagents post when the task calls for coordination. If parallel tasks depend on each other, say so in the task ("t2 will need the endpoint names; post them on the scratchpad"). If they chat too much, set `"scratchpad": "pull"` (no delivery while running) or `"off"`. A subagent can write at most 30 entries in 10 minutes. An agent with its own `tools:` list still gets the two scratchpad tools.
+Subagents post when the task calls for coordination. If parallel tasks depend on each other, say so in the task ("t2 will need the endpoint names; post them on the scratchpad"). If they chat too much, set `"scratchpad": "pull"` (no delivery while running) or `"off"`. A subagent can write at most 30 entries in 10 minutes. An agent with its own `tools:` list still gets the scratchpad tools, `ask_question` and `watch`.
 
-A subagent waiting for another task's entry is not woken by it when it is idle. Tell it to check again with `scratchpad_read`, or let the main agent continue it with `task_steer`.
+A task that needs something from another one should ask with `ask_question` and `to: ["t2"]`, then wait with [`watch`](watching.md#waiting-for-an-answer). The answer ends the wait, or continues the task if it has finished. Any other entry does not continue a finished task: use `/steer`.
 
 ## A watch task reports only when it is done
 

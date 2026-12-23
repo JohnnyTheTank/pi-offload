@@ -1,5 +1,4 @@
 ---
-
 description: Reviews a change or module for security problems (injection, auth, secrets, unsafe defaults). Read-only.
 tools: read, grep, find, ls
 ---

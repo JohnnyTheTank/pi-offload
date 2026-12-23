@@ -1,5 +1,4 @@
 ---
-
 description: Implement with a worker subagent, review with a reviewer subagent, repeat until the review passes
 argument-hint: "<what to change>"
 ---

@@ -4,6 +4,10 @@ All notable changes to pi-offload are documented here. The format follows [Keep 
 
 ## [Unreleased]
 
+## [0.8.0]
+
+The first release on npm.
+
 ### Added
 
 - `pi-offload/durable`: background subagents for hosts on pi-durable, with the same tools, agents, limits, checks, worktrees, scratchpad and questions. Tasks go on by themselves after a restart of the process. See [docs/durable.md](docs/durable.md).
@@ -15,20 +19,18 @@ All notable changes to pi-offload are documented here. The format follows [Keep 
 - Prompt template `/review-loop <change>`: a `worker` makes the change, a `reviewer` reviews it, and P0 or P1 findings go back to the same worker, for at most three rounds.
 - `/offload apply <id>` brings a worktree task's changes into your checkout as uncommitted changes: no merge commit, nothing staged, and nothing changed if part of the diff does not fit.
 - Verify gate: `delegate({ verify: "npm test" })` or `verify:` in an agent file. pi-offload runs the command in the task's directory when the subagent is done. A failure goes back to the subagent to fix (config key `verifyRetries`, default 1), and the result reports the outcome with the end of the output.
-- Shared scratchpad. Subagents post notes for each other with `scratchpad_write` and read them with `scratchpad_read`. Running subagents receive new entries before their next model call; tasks that start later see unread entries when they begin; finished tasks are not woken. The main agent sees new entries at the start of its next turn and can write too. Entries survive `/reload` and restarts. See [docs/scratchpad.md](docs/scratchpad.md).
+- Shared scratchpad. Subagents post notes for each other with `scratchpad_write` and read them with `scratchpad_read`. Running subagents receive new entries before their next model call; tasks that start later see unread entries when they begin; a finished task is woken only by the answer to a question it asked. The main agent sees new entries at the start of its next turn and can write too. Entries survive `/reload` and restarts. See [docs/scratchpad.md](docs/scratchpad.md).
 - `/scratchpad [text]` shows the scratchpad or posts a note to all running tasks. In the task browser, <kbd>n</kbd> opens the scratchpad and <kbd>w</kbd> writes an entry. Received entries show in a task's transcript.
 - Config key `scratchpad`: `"push"` (default), `"pull"` or `"off"`.
 - `offload.scratchpad`, the `offload:note` event, `scratchpadExtension()` and the `taskExtensions` subagent option for SDK hosts.
 - A web demo in `demo/web` built with assistant-ui: chat with the main agent, cards for delegated tasks and their results, and a task panel with live transcripts, steering, continuing and cancelling. `npm run demo:web:mock` runs it with scripted models and no API key. See [demo/README.md](demo/README.md).
 - The web demo has a Scratchpad tab with all entries and a form to post a note to all tasks, and shows received entries in a task's transcript.
 - The web demo shows reports and questions of running tasks as their own cards in the chat, and marks a task that waits in `watch` with what it waits for. The task list and widget name a watch by its file or command and pattern (`logs/server.log /ERROR/`).
-
 - `watch` without `file` and `command` waits only for a message. A subagent that asked a question and has done everything else waits for the answer this way, without model calls, instead of finishing and being continued later. Such a wait called in the same step as other tool calls returns at once, so the subagent sees their results before it waits.
 - `watch` tool for subagents: wait for a matching line in a file, or for a command's output to match or change, without model calls while waiting. A message for the task ends the wait, so a watching task stays steerable. A second watch of a file continues where the first stopped. See [docs/watching.md](docs/watching.md).
 - Model routing. The main agent gives each task a tier (`fast`, `standard`, `strong`) with the new `tier` parameter of `delegate`, and the config key `models` maps tiers to models. A tier without a model uses the default model with less or more thinking. Agent files can set `tier:`. `/offload doctor` lists what each tier runs on.
 - Questions that block nobody. A subagent asks the user (through the main agent) or another task with `ask_question` and keeps working. The answer reaches it while it runs, or continues it after it has finished. Open questions show in the task list and in the task's result.
 - Reports to the main agent. A subagent that writes a scratchpad entry with `to: ["main"]` wakes the main agent while the task keeps running. A task that watches a log, a terminal or a build can tell you what it sees as it happens.
-
 - In print and json mode (`pi -p`), the main run waits for background tasks and answers their results before pi exits. Before, the tasks were stopped when the process ended. Config key `headlessWaitMinutes` (default 30) caps the wait; the SDK option `waitForTasks` turns it on or off.
 - `TaskManager.continueRefusal(id)`, `TaskManager.markRead(id)` and the `read` event for SDK hosts.
 - Stall reports. When a subagent's tool call has run for 5 minutes, or it has made no progress for 10 (no successful tool call that is not a repeat), the main agent is told once and the task keeps running. Time in `watch` does not count. Config keys `stallToolMinutes` and `stallIdleMinutes`, the `stalled` event and `offload:stalled`.
@@ -39,9 +41,13 @@ All notable changes to pi-offload are documented here. The format follows [Keep 
 - A `tune-models` skill that picks a model for each tier from current rankings and the providers you have, and writes `offload.json` after you agree.
 - `/offload doctor` shows each agent's file and every location searched.
 - Results say how many tool calls failed without a later success, how full the subagent's context is and how often it was compacted, so the main agent can tell whether a task is worth continuing. `task_status` and the task browser show the context too.
+- `/offload doctor` shows pi-offload's own version and the platform. It says so when no model is set up, when pi is older than 1.10, and when another extension starts subagents too.
+- An animated demo in the README, recorded from pi's real TUI with scripted models (`npm run demo:video`).
 
 ### Changed
 
+- The task browser shows a task's open question, in the list and in its detail view.
+- The TUI shows a delegated task in one line (`t1 started · model · verify: npm test`). Before, it showed the text meant for the model. Expand the tool call to see it.
 - Token counts no longer add up cache reads. Each model call reads the whole cached prefix again, so long tasks showed many times the tokens they used. Cache reads are shown apart (`+50k cached`); cost was correct before and is unchanged.
 - The wrap-up request at the turn limit is sent only after a turn with tool calls, and turns that failed or were aborted do not count toward the limit. A result that was asked to wrap up says so.
 - A failed task is reported at once, without the batch window.
@@ -62,6 +68,11 @@ All notable changes to pi-offload are documented here. The format follows [Keep 
 
 ### Fixed
 
+- When several results arrived in one message, each was cut to its share of `resultMaxChars`, and the cut part was in no file unless the result was longer than the whole limit. Now every cut result has its file.
+- A finished task that was continued and then gave a short result still named the file of its earlier, long result.
+- Subagents did not get the user's `APPEND_SYSTEM.md`.
+- Subagents in a worktree were told that uncommitted changes of the checkout are missing. They are there since worktree tasks start from a snapshot; what is missing are later changes and ignored files.
+- Without saved sessions, two pi processes could overwrite each other's files with full results.
 - In `pi -p` and json mode, the result of a worktree task no longer says the checkout stays until the task is cleaned up, and no longer offers `/offload apply`: pi exits with the run and removes the worktree. It says so and gives the `git diff … | git apply` command instead; the branch keeps the changes.
 - The wrap-up request could arrive during a subagent's final answer, start another turn and replace its report.
 - A result the main agent had read with `task_status` while it waited for the batch window was delivered a second time.
@@ -112,6 +123,5 @@ The project is now called pi-offload (it was pi-dispatch).
 
 - First version as pi-dispatch: `delegate`, `task_status`, `task_steer` and `task_cancel` tools; `/tasks`, `/steer` and `/cancel` commands; a widget; subagents as in-process SDK sessions; separate subagent model with `--subagent-model`; an SDK demo host and a playground.
 
-[Unreleased]: https://github.com/JohnnyTheTank/pi-offload/compare/v0.2.0...HEAD
-[0.2.0]: https://github.com/JohnnyTheTank/pi-offload/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/JohnnyTheTank/pi-offload/releases/tag/v0.1.0
+[Unreleased]: https://github.com/JohnnyTheTank/pi-offload/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/JohnnyTheTank/pi-offload/releases/tag/v0.8.0

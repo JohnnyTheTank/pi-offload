@@ -84,7 +84,7 @@ const model = main.model;
 for (const m of [main.model, sub?.model]) {
 	if (m && !runtime.hasConfiguredAuth(m.provider)) {
 		console.error(
-			`No credentials for "${m.provider}". Put the key into ${envFile} (see .env.example) or run pi /login.`,
+			`No credentials for "${m.provider}". Put the key into ${envFile} (see .env.example) or run pi auth login ${m.provider}.`,
 		);
 		process.exit(1);
 	}

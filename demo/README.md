@@ -11,16 +11,16 @@ cp .env.example .env    # add GEMINI_API_KEY=… and/or ANTHROPIC_API_KEY=…; .
 
 Pick models as `provider/id[:thinking]`, in `.env` or in front of the command:
 
-| Variable                    | For                                     | Default                          |
-| --------------------------- | --------------------------------------- | -------------------------------- |
-| `PI_OFFLOAD_MODEL`          | the main agent (`demo:sdk`, `demo:tui`) | `google/gemini-flash-latest:low` |
-| `PI_OFFLOAD_SUBAGENT_MODEL` | subagents                               | same as the main agent           |
+| Variable                    | For            | Default                                                        |
+| --------------------------- | -------------- | -------------------------------------------------------------- |
+| `PI_OFFLOAD_MODEL`          | the main agent | `google/gemini-flash-latest:low`, in `demo:tui` without `:low` |
+| `PI_OFFLOAD_SUBAGENT_MODEL` | subagents      | same as the main agent                                         |
 
 ```bash
 PI_OFFLOAD_MODEL=google/gemini-4-neon:high PI_OFFLOAD_SUBAGENT_MODEL=anthropic/claude-sonnet-5-5:medium npm run demo:sdk
 ```
 
-Each provider needs its key in `.env` (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, …) or a `pi /login`.
+Each provider needs its key in `.env` (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, …) or a login with `pi auth login <provider>`.
 
 ## 1. Your own SDK host: `npm run demo:sdk`
 
@@ -75,6 +75,17 @@ The server listens on 127.0.0.1 only and accepts requests only for its own host 
 | [`src/components/offload/`](web/src/components/offload/) | the `delegate` and result cards, the task panel and the scratchpad            |
 
 The chat itself is assistant-ui's `Thread` from its shadcn registry (`src/components/assistant-ui/`, `src/components/ui/`). The only changes to it: Send replaces Stop while you type during a run, and buttons for features the runtime does not offer (attachments, regenerate) are hidden.
+
+## The README's recording
+
+[`video/`](video/) records the animation in the README: pi's real TUI in a pseudo-terminal, on a copy of the playground. The models are scripted ([`video/model.ts`](video/model.ts)). The subagent sessions, their tool calls, the edit and the test runs are real.
+
+```bash
+npm install --prefix demo/video   # once
+npm run demo:video                # writes docs/assets/demo.webp and demo.mp4
+```
+
+It needs `rsvg-convert`, `ffmpeg` and `img2webp` (`brew install librsvg ffmpeg webp`), and takes about a minute. Record it again when the TUI changes.
 
 ## A scenario to walk through
 

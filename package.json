@@ -1,7 +1,7 @@
 {
 	"name": "pi-offload",
-	"version": "0.2.0",
-	"description": "Background subagents for pi: the main agent hands work to in-process SDK subagents with the same tools, extensions and MCP servers, and you steer, cancel or continue them while they run.",
+	"version": "0.8.0",
+	"description": "Background subagents for pi: your agent hands off the work and stays free to talk to you. Steer, continue or cancel subagents while they run, with the same extensions, MCP servers and credentials.",
 	"type": "module",
 	"license": "MIT",
 	"author": "Jonathan Hornung",
@@ -19,9 +19,12 @@
 		"pi",
 		"pi-coding-agent",
 		"subagents",
+		"subagent",
 		"background-agents",
+		"background-tasks",
 		"delegation",
 		"steering",
+		"multi-agent",
 		"mcp",
 		"git-worktree"
 	],
@@ -49,6 +52,8 @@
 		"src",
 		"dist",
 		"docs/*.md",
+		"!docs/releasing.md",
+		"examples",
 		"schema",
 		"skills",
 		"prompts",
@@ -66,7 +71,8 @@
 		"prompts": [
 			"./prompts"
 		],
-		"image": "https://raw.githubusercontent.com/JohnnyTheTank/pi-offload/main/docs/assets/task-browser.png"
+		"image": "https://raw.githubusercontent.com/JohnnyTheTank/pi-offload/main/docs/assets/task-browser.png",
+		"video": "https://raw.githubusercontent.com/JohnnyTheTank/pi-offload/main/docs/assets/demo.mp4"
 	},
 	"scripts": {
 		"build": "rm -rf dist && tsc -p tsconfig.build.json",
@@ -88,6 +94,7 @@
 		"demo:tui": "cd demo/playground && node --env-file-if-exists=../../.env ../../node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js -e ../../src/index.ts --model ${PI_OFFLOAD_MODEL:-google/gemini-flash-latest}",
 		"demo:web": "npm --prefix demo/web run dev",
 		"demo:web:mock": "PI_OFFLOAD_DEMO_FAUX=1 npm --prefix demo/web run dev",
+		"demo:video": "npm --prefix demo/video run record",
 		"demo:reset": "git checkout -- demo/playground && git clean -fdq demo/playground"
 	},
 	"dependencies": {

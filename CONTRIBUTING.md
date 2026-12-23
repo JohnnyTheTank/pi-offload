@@ -29,6 +29,7 @@ You need Node 22.19 or later and git. The tests use pi-ai's faux provider, tempo
 | `npm run test:live:audit` | latencies and cost of two use cases against real models: `-- case1` (the user keeps changing requirements) or `-- case2` (a task watches a log and reports) |
 | `npm run demo:sdk`        | the SDK demo host; see [demo/README.md](demo/README.md)                                                                                                     |
 | `npm run demo:tui`        | pi with the extension loaded, in the playground                                                                                                             |
+| `npm run demo:video`      | records the README's animation from the real TUI, without a key; see [demo/README.md](demo/README.md#the-readmes-recording)                                 |
 | `npm run demo:web`        | the web demo (`demo:web:mock` without API calls); needs `demo/web` deps                                                                                     |
 
 ## Working on the code
@@ -45,12 +46,8 @@ You need Node 22.19 or later and git. The tests use pi-ai's faux provider, tempo
 2. Run `npm run check`.
 3. Open the pull request and describe what changed and why. Link the issue if there is one.
 
-CI runs the checks on Node 22 and 24, against the pinned pi version and the latest pi release.
+CI runs the checks on Linux (Node 22 and 24) and macOS, against the oldest supported pi version and the latest release.
 
 ## Releases
 
-Maintainers only:
-
-1. Move the "Unreleased" entries in `CHANGELOG.md` under a new version heading.
-2. `npm version <patch|minor|major>`, then push the commit and tag.
-3. Run the "Release" workflow. It runs the checks and publishes to npm with provenance.
+Maintainers only. [docs/releasing.md](docs/releasing.md) has the steps.
