@@ -92,9 +92,6 @@ jobs:
         working-directory: roam
         env:
           VERSION: ${{ needs.verify.outputs.version }}
-          # Only for the very first release: npm cannot trust a workflow for a package that does not
-          # exist yet. npm uses it only when Trusted Publishing does not apply. Delete it afterwards.
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           if [ "$DRY_RUN" = "true" ]; then
             npm pack --dry-run
@@ -102,6 +99,5 @@ jobs:
           elif npm view "$PACKAGE@$VERSION" version >/dev/null 2>&1; then
             echo "$PACKAGE@$VERSION is already on npm; skipping."
           else
-            if [ -n "$NPM_TOKEN" ]; then export NODE_AUTH_TOKEN="$NPM_TOKEN"; fi
             npm publish --provenance --access public
           fi
