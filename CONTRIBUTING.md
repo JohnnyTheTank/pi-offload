@@ -46,7 +46,7 @@ You need Node 22.19 or later and git. The tests use pi-ai's faux provider, tempo
 2. Run `npm run check`.
 3. Open the pull request and describe what changed and why. Link the issue if there is one.
 
-CI runs the checks on Linux (Node 22 and 24) and macOS, against the oldest supported pi version and the latest release.
+CI runs the checks on Linux (Node 22 and 24) and macOS, against the pi version in the lockfile, the oldest supported one and the latest release.
 
 ## Releases
 

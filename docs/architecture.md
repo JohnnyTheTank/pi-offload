@@ -289,6 +289,6 @@ stateDiagram-v2
 
 ## Compatibility
 
-pi-offload uses pi's public extension and SDK API, with one exception. `compat.ts` reads the `ModelRuntime` from `ctx.modelRegistry`, a field that is private in pi's types, because `ExtensionContext` does not offer the runtime. If it disappears, subagents create a runtime from the agent directory instead. They then have the same file-based credentials but not providers registered at runtime. CI tests against the pinned pi version and the latest release.
+pi-offload uses pi's public extension and SDK API, with one exception. `compat.ts` reads the `ModelRuntime` from `ctx.modelRegistry`, a field that is private in pi's types, because `ExtensionContext` does not offer the runtime. If it disappears, subagents create a runtime from the agent directory instead. They then have the same file-based credentials but not providers registered at runtime. CI tests against the pinned pi version, the oldest supported one and the latest release.
 
 `test/boundaries.test.ts` checks that `src/core/` imports no pi package and `src/durable/` only types. The durable engine is tested with the pinned pi-durable, the plugin with the pinned Pi Roam.

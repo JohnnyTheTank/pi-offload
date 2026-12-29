@@ -27,8 +27,13 @@ jobs:
       matrix:
         os: [ubuntu]
         node: [22, 24]
-        pi: [locked] # the oldest supported version
+        pi: [locked] # the version in package-lock.json
         include:
+          # The oldest supported pi, on the oldest supported Node. The lockfile moves on with
+          # Dependabot, so this version is named here.
+          - os: ubuntu
+            node: 22
+            pi: minimum
           - os: ubuntu
             node: 24
             pi: latest
@@ -47,6 +52,10 @@ jobs:
       - name: Use the latest pi
         if: matrix.pi == 'latest'
         run: npm install --no-save @earendil-works/pi-coding-agent@latest @earendil-works/pi-ai@latest @earendil-works/pi-tui@latest @earendil-works/pi-durable@latest @earendil-works/chord@latest
+      - name: Use the oldest supported pi
+        if: matrix.pi == 'minimum'
+        # Keep in step with MIN_PI in src/extension/doctor.ts and the README.
+        run: npm install --no-save @earendil-works/pi-coding-agent@1.10.0 @earendil-works/pi-ai@1.10.0 @earendil-works/pi-tui@1.10.0 @earendil-works/pi-durable@1.10.0 @earendil-works/chord@1.10.0
       - name: pi version
         # npm calls a version other than the pinned one invalid.
         run: npm ls @earendil-works/pi-coding-agent || true
